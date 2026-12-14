@@ -10,6 +10,9 @@ use std::path::{Path, PathBuf};
 
 use wry::http::{Request, Response, StatusCode, header};
 
+use crate::pandoc::{escape_attr, escape_html};
+use crate::render::Flavor;
+
 pub const SCHEME: &str = "doqup";
 
 /// Where pages of the custom protocol live. WebView2 maps custom schemes onto
@@ -45,12 +48,79 @@ fn platform() -> &'static str {
     }
 }
 
-fn index_html(dark: bool) -> String {
+/// What the page shell is served with.
+pub struct Page {
+    pub dark: bool,
+    pub flavor: Flavor,
+    /// The document to show, if it lives in the folder of the page asked for.
+    pub doc: Option<PageDoc>,
+}
+
+/// A document built into the page as it is served, so the first paint is
+/// the document rather than an empty shell it is pushed into later.
+pub struct PageDoc {
+    pub path: PathBuf,
+    pub html: String,
+    /// The `#target` or scroll position to show it at.
+    pub anchor: Option<String>,
+    pub scroll: Option<f64>,
+}
+
+const WELCOME: &str = "<div class=\"welcome\">\n  <h1>doqup</h1>\n  \
+    <p>Open a Markdown file with <kbd>{{MOD}}</kbd>+<kbd>O</kbd>, or drop one on this window.</p>\n</div>";
+
+fn index_html(page: &Page) -> String {
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
-    INDEX_HTML
-        .replace("{{THEME}}", if dark { "dark" } else { "light" })
-        .replace("{{PLATFORM}}", platform())
-        .replace("{{MOD}}", modifier)
+    let checked = |on: bool| if on { " checked" } else { "" };
+    let doc = page.doc.as_ref();
+    let name = doc.and_then(|d| d.path.file_name()).map(|n| n.to_string_lossy().into_owned());
+    let mut view = String::new();
+    if let Some(d) = doc {
+        view.push_str(" data-doc");
+        if let Some(a) = &d.anchor {
+            view.push_str(&format!(" data-anchor=\"{}\"", escape_attr(a)));
+        }
+        if let Some(y) = d.scroll {
+            view.push_str(&format!(" data-scroll=\"{y}\""));
+        }
+    }
+    // One pass, so text from the document is never taken for a placeholder.
+    fill(INDEX_HTML, |key| match key {
+        "THEME" => Some(if page.dark { "dark" } else { "light" }.into()),
+        "PLATFORM" => Some(platform().into()),
+        "MOD" => Some(modifier.into()),
+        "TITLE" => Some(escape_html(name.as_deref().unwrap_or("doqup"))),
+        "GFM" => Some(checked(page.flavor.gfm).into()),
+        "PANDOC" => Some(checked(page.flavor.pandoc).into()),
+        "NAME" => Some(escape_html(name.as_deref().unwrap_or(""))),
+        "PATH" => Some(
+            doc.map(|d| format!(" data-path=\"{}\"", escape_attr(&d.path.display().to_string()))).unwrap_or_default(),
+        ),
+        "VIEW" => Some(view.clone()),
+        "CONTENT" => Some(match doc {
+            Some(d) => d.html.clone(),
+            None => WELCOME.replace("{{MOD}}", modifier),
+        }),
+        _ => None,
+    })
+}
+
+/// Replaces each `{{KEY}}` in `template` that `value` knows.
+fn fill(template: &str, value: impl Fn(&str) -> Option<String>) -> String {
+    let mut out = String::with_capacity(template.len());
+    let mut rest = template;
+    while let Some(start) = rest.find("{{") {
+        let Some(len) = rest[start + 2..].find("}}") else { break };
+        let key = &rest[start + 2..start + 2 + len];
+        out.push_str(&rest[..start]);
+        match value(key) {
+            Some(v) => out.push_str(&v),
+            None => out.push_str(&rest[start..start + len + 4]),
+        }
+        rest = &rest[start + len + 4..];
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The page URL for documents in `dir`.
@@ -97,9 +167,14 @@ fn fs_path(url_path: &str) -> Option<PathBuf> {
     }
 }
 
-/// Answers a request of the page. `dark` is the current appearance, written
-/// into the page so it is right from the first paint.
-pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8], dark: bool) -> Response<Cow<'static, [u8]>> {
+/// Answers a request of the page. `page` gives what the shell is served
+/// with, for the folder the page is at: the appearance and the document are
+/// written in so they are right from the first paint.
+pub fn respond(
+    req: &Request<Vec<u8>>,
+    syntax_css: &[u8],
+    page: impl FnOnce(Option<&Path>) -> Page,
+) -> Response<Cow<'static, [u8]>> {
     let path = req.uri().path();
     if let Some(asset) = path.strip_prefix(ASSET_PREFIX) {
         return match asset {
@@ -111,7 +186,8 @@ pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8], dark: bool) -> Respons
         };
     }
     if path == "/" || path.ends_with('/') {
-        let mut res = ok("text/html; charset=utf-8", Cow::Owned(index_html(dark).into_bytes()));
+        let dir = fs_path(path);
+        let mut res = ok("text/html; charset=utf-8", Cow::Owned(index_html(&page(dir.as_deref())).into_bytes()));
         res.headers_mut().insert("Content-Security-Policy", CSP.parse().unwrap());
         return res;
     }
@@ -204,6 +280,41 @@ fn percent_decode(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn page(doc: Option<PageDoc>) -> String {
+        index_html(&Page { dark: true, flavor: Flavor { gfm: true, pandoc: false }, doc })
+    }
+
+    #[test]
+    fn fill_replaces_known_keys_once() {
+        let out = fill("a {{X}} b {{Y}} {{X}}", |k| (k == "X").then(|| "{{Y}}".to_string()));
+        assert_eq!(out, "a {{Y}} b {{Y}} {{Y}}");
+        assert_eq!(fill("open {{ end", |_| Some("!".into())), "open {{ end");
+    }
+
+    #[test]
+    fn page_without_a_document_welcomes() {
+        let html = page(None);
+        assert!(html.contains("class=\"welcome\""));
+        assert!(html.contains("data-theme=\"dark\""));
+        assert!(html.contains("id=\"opt-gfm\" checked>") && html.contains("id=\"opt-pandoc\">"));
+        assert!(!html.contains("{{") && !html.contains("data-doc"));
+    }
+
+    #[test]
+    fn page_with_a_document_shows_it_from_the_start() {
+        let html = page(Some(PageDoc {
+            path: PathBuf::from("/notes/a \"b\".md"),
+            html: "<h1>Hi {{MOD}}</h1>".into(),
+            anchor: Some("sec".into()),
+            scroll: None,
+        }));
+        assert!(!html.contains("class=\"welcome\""));
+        assert!(html.contains("<h1>Hi {{MOD}}</h1>"), "document text is left alone");
+        assert!(html.contains(" data-doc data-anchor=\"sec\">"));
+        assert!(html.contains("data-path=\"/notes/a &quot;b&quot;.md\""));
+        assert!(html.contains("<title>a &quot;b&quot;.md</title>") || html.contains("<title>a \"b\".md</title>"));
+    }
 
     #[cfg(not(target_os = "windows"))]
     #[test]

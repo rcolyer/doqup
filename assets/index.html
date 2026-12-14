@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>doqup</title>
+<title>{{TITLE}}</title>
 <link rel="stylesheet" href="/__doqup__/style.css">
 <link rel="stylesheet" href="/__doqup__/syntax.css">
 <script src="/__doqup__/app.js"></script>
@@ -17,22 +17,17 @@
   <button type="button" data-cmd="reload" title="Reload from disk ({{MOD}}+R)">Reload</button>
   <span class="sep"></span>
   <label title="GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks, alerts, emoji">
-    <input type="checkbox" id="opt-gfm" checked> GitHub Flavored
+    <input type="checkbox" id="opt-gfm"{{GFM}}> GitHub Flavored
   </label>
   <label title="Pandoc extensions: title blocks, footnotes, definition lists, sub/superscript, grid tables, attributes, fenced divs, spans, smart punctuation">
-    <input type="checkbox" id="opt-pandoc" checked> Pandoc
+    <input type="checkbox" id="opt-pandoc"{{PANDOC}}> Pandoc
   </label>
   <span class="sep"></span>
   <button type="button" data-cmd="print" title="Print ({{MOD}}+P)">Print…</button>
   <button type="button" data-cmd="export_pdf" title="Export as PDF ({{MOD}}+Shift+E)">Export PDF…</button>
-  <span id="doc-name"></span>
+  <span id="doc-name"{{PATH}}>{{NAME}}</span>
 </nav>
-<main id="content" class="markdown-body">
-  <div class="welcome">
-    <h1>doqup</h1>
-    <p>Open a Markdown file with <kbd>{{MOD}}</kbd>+<kbd>O</kbd>, or drop one on this window.</p>
-  </div>
-</main>
+<main id="content" class="markdown-body"{{VIEW}}>{{CONTENT}}</main>
 <div id="path-tip" role="tooltip" hidden></div>
 <div id="history-menu" class="context-menu" role="menu" hidden></div>
 <div id="name-menu" class="context-menu" role="menu" hidden>

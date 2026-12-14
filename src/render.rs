@@ -111,6 +111,18 @@ fn options(flavor: Flavor) -> Options<'static> {
     o
 }
 
+/// Renders the Markdown file at `path`, or a notice saying why it cannot.
+pub fn render_file(path: &std::path::Path, flavor: Flavor) -> String {
+    match std::fs::read(path) {
+        Ok(bytes) => render(&String::from_utf8_lossy(&bytes), flavor),
+        Err(e) => format!(
+            "<div class=\"markdown-alert markdown-alert-caution\"><p class=\"markdown-alert-title\">Cannot open {}</p><p>{}</p></div>",
+            pandoc::escape_html(&path.display().to_string()),
+            pandoc::escape_html(&e.to_string())
+        ),
+    }
+}
+
 /// Renders a Markdown document to an HTML fragment.
 pub fn render(src: &str, flavor: Flavor) -> String {
     let (yaml_meta, body) = pandoc::split_front_matter(src);

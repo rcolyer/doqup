@@ -48,6 +48,17 @@ pub enum UserEvent {
     FileChanged,
     Dropped(PathBuf),
     ExportDone(PathBuf, Result<(), String>),
+    /// Shows the window even if the page never reported ready.
+    ShowWindow,
+}
+
+/// What the next page load is served with: shared with the protocol handler.
+#[derive(Default)]
+struct PageState {
+    flavor: Flavor,
+    doc: Option<PathBuf>,
+    anchor: Option<String>,
+    scroll: Option<f64>,
 }
 
 #[derive(Debug, Default)]
@@ -91,7 +102,11 @@ fn parse_args() -> Result<Cli, String> {
 #[derive(Deserialize)]
 #[serde(tag = "cmd", rename_all = "snake_case")]
 enum Ipc {
-    Ready,
+    /// `prefilled`: the page was served with the document already in it.
+    Ready {
+        #[serde(default)]
+        prefilled: bool,
+    },
     Rendered,
     Open,
     Reload,
@@ -161,6 +176,11 @@ struct App {
     history: History,
     /// Where to put the view once the page is ready.
     pending_view: Option<View>,
+    /// What the next page load is served with.
+    page: Arc<Mutex<PageState>>,
+    /// Whether the window has been shown: it starts hidden, so nothing shows
+    /// before the page has its content and colours.
+    shown: bool,
     /// Command line `--pdf`: quit once the export is done.
     batch: bool,
     zoom: f64,
@@ -170,6 +190,12 @@ struct App {
     settings: Settings,
     /// The window's last size when not maximized, to restore it unmaximized.
     restored_size: LogicalSize<f64>,
+}
+
+/// The page background, also given to the window and web view so nothing
+/// of the other appearance shows while the page loads.
+fn background(dark: bool) -> (u8, u8, u8, u8) {
+    if dark { (0x0d, 0x11, 0x17, 0xff) } else { (0xff, 0xff, 0xff, 0xff) }
 }
 
 /// A document's name as the history menus show it.
@@ -257,6 +283,7 @@ impl App {
         } else {
             self.ready = false;
             self.rendered = false;
+            self.prepare_page(&view);
             self.pending_view = Some(view);
             if let Err(e) = self.webview.load_url(&url) {
                 eprintln!("doqup: cannot load page: {e}");
@@ -264,8 +291,26 @@ impl App {
         }
     }
 
+    /// Sets what the page about to load is served with.
+    fn prepare_page(&self, view: &View) {
+        let mut page = self.page.lock().unwrap();
+        page.flavor = self.flavor;
+        page.doc = self.doc.clone();
+        (page.anchor, page.scroll) = match view {
+            View::Target(a) => (a.clone(), None),
+            View::Scroll(y) => (None, Some(*y)),
+            View::Keep => (None, None),
+        };
+    }
+
     /// Renders the current document and hands it to the page.
     fn push(&mut self, view: View) {
+        self.push_content(view, true);
+    }
+
+    /// Hands the current document to the page; without `send_html` the page
+    /// already has it and is only told where to show it.
+    fn push_content(&mut self, view: View, send_html: bool) {
         if !self.ready {
             return;
         }
@@ -274,14 +319,7 @@ impl App {
             self.rendered = true;
             return;
         };
-        let html = match std::fs::read(&path) {
-            Ok(bytes) => render::render(&String::from_utf8_lossy(&bytes), self.flavor),
-            Err(e) => format!(
-                "<div class=\"markdown-alert markdown-alert-caution\"><p class=\"markdown-alert-title\">Cannot open {}</p><p>{}</p></div>",
-                pandoc::escape_html(&path.display().to_string()),
-                pandoc::escape_html(&e.to_string())
-            ),
-        };
+        let html = send_html.then(|| render::render_file(&path, self.flavor));
         let (keep, anchor, scroll) = match view {
             View::Keep => (true, None, None),
             View::Target(a) => (false, a, None),
@@ -333,10 +371,19 @@ impl App {
         self.push(View::Keep);
     }
 
+    fn show_window(&mut self) {
+        if !self.shown {
+            self.shown = true;
+            self.window.set_visible(true);
+        }
+    }
+
     fn set_dark(&mut self, dark: bool) {
         self.dark.store(dark, Ordering::Relaxed);
         self.menu.dark.set_checked(dark);
         self.window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+        self.window.set_background_color(Some(background(dark)));
+        let _ = self.webview.set_background_color(background(dark));
         self.js(&format!("doqup.setTheme({dark})"));
         self.settings.dark = Some(dark);
         self.save_settings();
@@ -476,10 +523,11 @@ impl App {
             Err(e) => return eprintln!("doqup: bad message from page: {e}: {msg}"),
         };
         match msg {
-            Ipc::Ready => {
+            Ipc::Ready { prefilled } => {
                 self.ready = true;
                 let view = self.pending_view.take().unwrap_or(View::Target(None));
-                self.push(view);
+                self.push_content(view, !prefilled);
+                self.show_window();
             }
             Ipc::Rendered => {
                 self.rendered = true;
@@ -640,7 +688,8 @@ fn main() {
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(settings::MIN_WIDTH, settings::MIN_HEIGHT))
         .with_maximized(!batch && saved_window.is_some_and(|w| w.maximized))
-        .with_visible(!batch)
+        // Shown once the page is ready (App::show_window).
+        .with_visible(false)
         .build(&event_loop)
         .expect("cannot create window");
 
@@ -649,6 +698,7 @@ fn main() {
     if let Some(d) = settings.dark {
         window.set_theme(Some(if d { Theme::Dark } else { Theme::Light }));
     }
+    window.set_background_color(Some(background(dark)));
     let dark = Arc::new(AtomicBool::new(dark));
 
     let app_menu = AppMenu::new(flavor, dark.load(Ordering::Relaxed));
@@ -671,13 +721,26 @@ fn main() {
     };
 
     let syntax_css: Arc<[u8]> = render::syntax_css().into_bytes().into();
+    let start_doc = cli.file.as_ref().map(|f| std::path::absolute(f).unwrap_or(f.clone()));
+    let page = Arc::new(Mutex::new(PageState { flavor, doc: start_doc, ..Default::default() }));
+    let serve_page = page.clone();
     let serve_dark = dark.clone();
     let ipc_proxy = proxy.clone();
     let nav_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
     let builder = WebViewBuilder::new()
         .with_custom_protocol(serve::SCHEME.into(), move |_id, req| {
-            serve::respond(&req, &syntax_css, serve_dark.load(Ordering::Relaxed))
+            serve::respond(&req, &syntax_css, |dir| {
+                let state = serve_page.lock().unwrap();
+                // Only the page of the document's own folder gets it.
+                let doc = state.doc.as_ref().filter(|d| dir.is_some() && d.parent() == dir).map(|d| serve::PageDoc {
+                    path: d.clone(),
+                    html: render::render_file(d, state.flavor),
+                    anchor: state.anchor.clone(),
+                    scroll: state.scroll,
+                });
+                serve::Page { dark: serve_dark.load(Ordering::Relaxed), flavor: state.flavor, doc }
+            })
         })
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
@@ -699,6 +762,7 @@ fn main() {
             }
             true
         })
+        .with_background_color(background(dark.load(Ordering::Relaxed)))
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true);
 
@@ -739,7 +803,17 @@ fn main() {
         restored_size: size,
         history: History::default(),
         pending_view: None,
+        page,
+        shown: batch,
     };
+    if !batch {
+        // In case the page never reports ready, show the window anyway.
+        let proxy = app.proxy.clone();
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_secs(3));
+            let _ = proxy.send_event(UserEvent::ShowWindow);
+        });
+    }
     if let Some(file) = cli.file {
         let file = std::path::absolute(&file).unwrap_or(file);
         if batch && !file.is_file() {
@@ -777,6 +851,7 @@ fn main() {
             Event::UserEvent(UserEvent::Ipc(msg)) => app.ipc(&msg, control_flow),
             Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
             Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
+            Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
             Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
             _ => {}

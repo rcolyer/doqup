@@ -126,7 +126,8 @@ window.MathJax = {
     flushScroll();
     currentNav = payload.nav ?? null;
     const scroll = payload.keepScroll ? window.scrollY : (payload.scrollTo ?? 0);
-    content.innerHTML = payload.html;
+    // No html: the page was served with the document already in it.
+    if (payload.html != null) content.innerHTML = payload.html;
     document.getElementById('doc-name').textContent = payload.name || '';
     document.getElementById('doc-name').dataset.path = payload.path || '';
     setFlavor(payload.flavor);
@@ -433,7 +434,18 @@ window.MathJax = {
     if (document.body.dataset.platform === 'linux') {
       window.addEventListener('wheel', onWheel, { passive: false });
     }
-    send({ cmd: 'ready' });
+    // A page served with its document: put the view where it belongs now,
+    // before the first paint, rather than when Rust answers "ready".
+    const content = document.getElementById('content');
+    const prefilled = content.hasAttribute('data-doc');
+    if (prefilled) {
+      const heading = content.querySelector('#title-block-header .title, h1');
+      if (heading) document.title = heading.textContent.trim();
+      const target = content.dataset.anchor && document.getElementById(content.dataset.anchor);
+      if (target) target.scrollIntoView();
+      else if (content.dataset.scroll) window.scrollTo(0, Number(content.dataset.scroll));
+    }
+    send({ cmd: 'ready', prefilled });
   });
 
   function setTheme(dark) {
