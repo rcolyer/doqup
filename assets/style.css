@@ -8,10 +8,12 @@
   --mark: #fff8c5;
   --toolbar-bg: #f6f8fa;
   --note: #0969da; --tip: #1a7f37; --important: #8250df; --warning: #9a6700; --caution: #cf222e;
-  color-scheme: light dark;
+  color-scheme: light;
 }
-@media screen and (prefers-color-scheme: dark) {
-  :root {
+/* Dark appearance: chosen in View > Dark Mode. Screen only: prints stay light. */
+@media screen {
+  html[data-theme="dark"] {
+    color-scheme: dark;
     --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --subtle-bg: #151b23;
     --border: #3d444d; --link: #4493f8; --mark: #bb800926; --toolbar-bg: #151b23;
     --note: #4493f8; --tip: #3fb950; --important: #ab7df8; --warning: #d29922; --caution: #f85149;

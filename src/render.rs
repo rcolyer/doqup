@@ -41,7 +41,30 @@ pub fn syntax_css() -> String {
     let style = ClassStyle::SpacedPrefixed { prefix: CLASS_PREFIX };
     let light = css_for_theme_with_class_style(&themes.themes[LIGHT_THEME], style).unwrap_or_default();
     let dark = css_for_theme_with_class_style(&themes.themes[DARK_THEME], style).unwrap_or_default();
-    format!("{light}\n@media screen and (prefers-color-scheme: dark) {{\n{dark}\n}}\n")
+    format!("{light}\n@media screen {{\n{}}}\n", scope_css(&dark, "html[data-theme=\"dark\"]"))
+}
+
+/// Prefixes every selector of a flat stylesheet (rules only, as syntect
+/// writes) with `scope`, dropping comments.
+fn scope_css(css: &str, scope: &str) -> String {
+    let mut plain = String::with_capacity(css.len());
+    let mut rest = css;
+    while let Some(start) = rest.find("/*") {
+        plain.push_str(&rest[..start]);
+        rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
+    }
+    plain.push_str(rest);
+
+    let mut out = String::with_capacity(plain.len() * 2);
+    for rule in plain.split('}') {
+        let Some((selectors, body)) = rule.split_once('{') else { continue };
+        let scoped: Vec<String> =
+            selectors.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("{scope} {s}")).collect();
+        if !scoped.is_empty() {
+            let _ = writeln!(out, "{} {{{}}}", scoped.join(", "), body);
+        }
+    }
+    out
 }
 
 fn options(flavor: Flavor) -> Options<'static> {
@@ -230,6 +253,16 @@ mod tests {
     #[test]
     fn css_has_both_themes() {
         let css = syntax_css();
-        assert!(css.contains(".hl-") && css.contains("prefers-color-scheme"));
+        assert!(css.contains(".hl-"));
+        assert!(css.contains("@media screen {\nhtml[data-theme=\"dark\"] .hl-"), "{css}");
+    }
+
+    #[test]
+    fn scoping_css() {
+        let css = "/* theme */\n.a, .b .c {\n color: red;\n}\n.d { x: y; }\n";
+        assert_eq!(
+            scope_css(css, "html.dark"),
+            "html.dark .a, html.dark .b .c {\n color: red;\n}\nhtml.dark .d { x: y; }\n"
+        );
     }
 }

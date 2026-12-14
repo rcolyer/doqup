@@ -7,8 +7,10 @@ mod pandoc;
 mod pdf;
 mod render;
 mod serve;
+mod settings;
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
@@ -16,11 +18,12 @@ use serde::Deserialize;
 use tao::dpi::LogicalSize;
 use tao::event::{Event, WindowEvent};
 use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
-use tao::window::{Window, WindowBuilder};
+use tao::window::{Theme, Window, WindowBuilder};
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
 use crate::menu::AppMenu;
 use crate::render::Flavor;
+use crate::settings::{Settings, WindowState};
 
 const USAGE: &str = "\
 doqup - Markdown viewer
@@ -30,8 +33,8 @@ USAGE:
 
 OPTIONS:
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
-    --no-gfm         Start with GitHub Flavored Markdown switched off
-    --no-pandoc      Start with Pandoc extensions switched off
+    --no-gfm         Switch GitHub Flavored Markdown off for this run
+    --no-pandoc      Switch Pandoc extensions off for this run
     -h, --help       Show this help
     -V, --version    Show the version
 ";
@@ -49,7 +52,8 @@ pub enum UserEvent {
 struct Cli {
     file: Option<PathBuf>,
     pdf: Option<PathBuf>,
-    flavor: Flavor,
+    no_gfm: bool,
+    no_pandoc: bool,
 }
 
 fn parse_args() -> Result<Cli, String> {
@@ -66,8 +70,8 @@ fn parse_args() -> Result<Cli, String> {
                 std::process::exit(0);
             }
             Some("--pdf") => cli.pdf = Some(args.next().ok_or("--pdf needs an output file")?.into()),
-            Some("--no-gfm") => cli.flavor.gfm = false,
-            Some("--no-pandoc") => cli.flavor.pandoc = false,
+            Some("--no-gfm") => cli.no_gfm = true,
+            Some("--no-pandoc") => cli.no_pandoc = true,
             // macOS passes this when launched from Finder.
             Some(s) if s.starts_with("-psn_") => {}
             Some(s) if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
@@ -118,6 +122,12 @@ struct App {
     /// Command line `--pdf`: quit once the export is done.
     batch: bool,
     zoom: f64,
+    /// Dark appearance; also read by the protocol handler to serve the page
+    /// in the right theme from its first paint.
+    dark: Arc<AtomicBool>,
+    settings: Settings,
+    /// The window's last size when not maximized, to restore it unmaximized.
+    restored_size: LogicalSize<f64>,
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -212,7 +222,45 @@ impl App {
         self.flavor = flavor;
         self.menu.gfm.set_checked(flavor.gfm);
         self.menu.pandoc.set_checked(flavor.pandoc);
+        self.settings.gfm = flavor.gfm;
+        self.settings.pandoc = flavor.pandoc;
+        self.save_settings();
         self.push(true, None);
+    }
+
+    fn set_dark(&mut self, dark: bool) {
+        self.dark.store(dark, Ordering::Relaxed);
+        self.menu.dark.set_checked(dark);
+        self.window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+        self.js(&format!("doqup.setTheme({dark})"));
+        self.settings.dark = Some(dark);
+        self.save_settings();
+    }
+
+    /// Notes the window size, unless maximized, so the next launch opens at
+    /// the size the user chose.
+    fn remember_size(&mut self) {
+        if !self.window.is_maximized() && !self.window.is_minimized() {
+            self.restored_size = self.window.inner_size().to_logical(self.window.scale_factor());
+        }
+    }
+
+    fn save_settings(&mut self) {
+        // A command line export is not a session: leave the settings alone.
+        if self.batch {
+            return;
+        }
+        self.settings.window = WindowState {
+            width: self.restored_size.width,
+            height: self.restored_size.height,
+            maximized: self.window.is_maximized(),
+        }
+        .sane();
+        if let Some(path) = Settings::path()
+            && let Err(e) = self.settings.save_to(&path)
+        {
+            eprintln!("doqup: cannot save settings to {}: {e}", path.display());
+        }
     }
 
     fn open_dialog(&mut self) {
@@ -309,6 +357,7 @@ impl App {
                 let f = Flavor { pandoc: self.menu.pandoc.is_checked(), ..self.flavor };
                 self.set_flavor(f);
             }
+            menu::DARK => self.set_dark(self.menu.dark.is_checked()),
             menu::ZOOM_IN => self.zoom(Some(1.1)),
             menu::ZOOM_OUT => self.zoom(Some(1.0 / 1.1)),
             menu::ZOOM_RESET => self.zoom(None),
@@ -384,6 +433,27 @@ fn configure_webview(webview: &WebView) {
     }
 }
 
+/// Whether the system asks for a dark appearance. tao asks the desktop
+/// portal (GNOME, KDE, macOS, Windows); desktops such as Xfce signal it only
+/// through the GTK theme, so on Linux a dark theme name counts too.
+fn system_dark(window: &Window) -> bool {
+    window.theme() == Theme::Dark || gtk_theme_is_dark()
+}
+
+#[cfg(target_os = "linux")]
+fn gtk_theme_is_dark() -> bool {
+    use gtk::prelude::*;
+    gtk::Settings::default().is_some_and(|settings| {
+        settings.is_gtk_application_prefer_dark_theme()
+            || settings.gtk_theme_name().is_some_and(|name| name.to_ascii_lowercase().contains("dark"))
+    })
+}
+
+#[cfg(not(target_os = "linux"))]
+fn gtk_theme_is_dark() -> bool {
+    false
+}
+
 /// Polls the open document's modification time and reports changes, so the
 /// view follows edits made in another program.
 fn spawn_watcher(watched: Arc<Mutex<Option<PathBuf>>>, proxy: EventLoopProxy<UserEvent>) {
@@ -430,19 +500,31 @@ fn main() {
         }
     };
     let batch = cli.pdf.is_some();
+    let settings = Settings::path().map(|p| Settings::load_from(&p)).unwrap_or_default();
+    let flavor = Flavor { gfm: settings.gfm && !cli.no_gfm, pandoc: settings.pandoc && !cli.no_pandoc };
+    let saved_window = settings.window.and_then(WindowState::sane);
+    let size = saved_window.map(|w| LogicalSize::new(w.width, w.height)).unwrap_or(LogicalSize::new(980.0, 860.0));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
         .with_title("doqup")
-        .with_inner_size(LogicalSize::new(980.0, 860.0))
-        .with_min_inner_size(LogicalSize::new(420.0, 300.0))
+        .with_inner_size(size)
+        .with_min_inner_size(LogicalSize::new(settings::MIN_WIDTH, settings::MIN_HEIGHT))
+        .with_maximized(!batch && saved_window.is_some_and(|w| w.maximized))
         .with_visible(!batch)
         .build(&event_loop)
         .expect("cannot create window");
 
-    let app_menu = AppMenu::new(cli.flavor);
+    // An explicit choice wins; otherwise follow the system.
+    let dark = settings.dark.unwrap_or_else(|| system_dark(&window));
+    if let Some(d) = settings.dark {
+        window.set_theme(Some(if d { Theme::Dark } else { Theme::Light }));
+    }
+    let dark = Arc::new(AtomicBool::new(dark));
+
+    let app_menu = AppMenu::new(flavor, dark.load(Ordering::Relaxed));
     if !batch {
         app_menu.attach(&window);
     }
@@ -462,11 +544,14 @@ fn main() {
     };
 
     let syntax_css: Arc<[u8]> = render::syntax_css().into_bytes().into();
+    let serve_dark = dark.clone();
     let ipc_proxy = proxy.clone();
     let nav_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
     let builder = WebViewBuilder::new()
-        .with_custom_protocol(serve::SCHEME.into(), move |_id, req| serve::respond(&req, &syntax_css))
+        .with_custom_protocol(serve::SCHEME.into(), move |_id, req| {
+            serve::respond(&req, &syntax_css, serve_dark.load(Ordering::Relaxed))
+        })
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
         })
@@ -513,7 +598,7 @@ fn main() {
         webview,
         menu: app_menu,
         proxy,
-        flavor: cli.flavor,
+        flavor,
         doc: None,
         watched,
         ready: false,
@@ -522,6 +607,9 @@ fn main() {
         exporting: false,
         batch,
         zoom: 1.0,
+        dark,
+        settings,
+        restored_size: size,
     };
     if let Some(file) = cli.file {
         let file = std::path::absolute(&file).unwrap_or(file);
@@ -540,7 +628,13 @@ fn main() {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
+                app.save_settings();
+                *control_flow = ControlFlow::Exit;
+            }
+            Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.remember_size(),
+            // Every way out (menu Quit, macOS ⌘Q) ends here.
+            Event::LoopDestroyed => app.save_settings(),
             // macOS: a file opened from Finder ("Open With", double click).
             Event::Opened { urls } => {
                 if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {

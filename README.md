@@ -15,10 +15,16 @@ A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and m
 - **MathJax** for `$inline$` and `$$display$$` TeX math, bundled so it works offline.
 - **Printing** through the system print dialog, with a print stylesheet.
 - **PDF export** to a file, from the window or the command line.
+- **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
 - Live reload when the file changes on disk, links between Markdown files, relative
-  images, drag and drop, zoom, and light/dark appearance.
+  images, drag and drop, and zoom.
 
-The toggles are in the toolbar and in the **View** menu.
+The dialect toggles are in the toolbar and in the **View** menu.
+
+doqup remembers the window size (and whether it was maximized), the GitHub Flavored
+and Pandoc toggles, and Dark Mode once you have set it, in `settings.json` in
+`~/.config/doqup` on Linux, `~/Library/Application Support/doqup` on macOS, or
+`%APPDATA%\doqup` on Windows. Delete the file to go back to the defaults.
 
 ## Usage
 
@@ -26,8 +32,8 @@ The toggles are in the toolbar and in the **View** menu.
 doqup [OPTIONS] [FILE]
 
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
-    --no-gfm         Start with GitHub Flavored Markdown switched off
-    --no-pandoc      Start with Pandoc extensions switched off
+    --no-gfm         Switch GitHub Flavored Markdown off for this run
+    --no-pandoc      Switch Pandoc extensions off for this run
     -h, --help       Show this help
     -V, --version    Show the version
 ```
@@ -74,6 +80,7 @@ cargo build --release
 | Markdown → HTML (comrak, with the GFM and Pandoc option sets) | `src/render.rs` |
 | Pandoc syntax comrak lacks (metadata, divs, spans, figures, captions) | `src/pandoc.rs` |
 | Window, menu, IPC, live reload, command line | `src/main.rs`, `src/menu.rs` |
+| Settings kept between launches | `src/settings.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |

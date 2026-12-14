@@ -45,9 +45,12 @@ fn platform() -> &'static str {
     }
 }
 
-fn index_html() -> String {
+fn index_html(dark: bool) -> String {
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
-    INDEX_HTML.replace("{{PLATFORM}}", platform()).replace("{{MOD}}", modifier)
+    INDEX_HTML
+        .replace("{{THEME}}", if dark { "dark" } else { "light" })
+        .replace("{{PLATFORM}}", platform())
+        .replace("{{MOD}}", modifier)
 }
 
 /// The page URL for documents in `dir`.
@@ -94,7 +97,9 @@ fn fs_path(url_path: &str) -> Option<PathBuf> {
     }
 }
 
-pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8]) -> Response<Cow<'static, [u8]>> {
+/// Answers a request of the page. `dark` is the current appearance, written
+/// into the page so it is right from the first paint.
+pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8], dark: bool) -> Response<Cow<'static, [u8]>> {
     let path = req.uri().path();
     if let Some(asset) = path.strip_prefix(ASSET_PREFIX) {
         return match asset {
@@ -106,7 +111,7 @@ pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8]) -> Response<Cow<'stati
         };
     }
     if path == "/" || path.ends_with('/') {
-        let mut res = ok("text/html; charset=utf-8", Cow::Owned(index_html().into_bytes()));
+        let mut res = ok("text/html; charset=utf-8", Cow::Owned(index_html(dark).into_bytes()));
         res.headers_mut().insert("Content-Security-Policy", CSP.parse().unwrap());
         return res;
     }

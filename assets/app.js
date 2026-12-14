@@ -198,5 +198,9 @@ window.MathJax = {
     send({ cmd: 'ready' });
   });
 
-  window.doqup = { setContent, setFlavor, toast };
+  function setTheme(dark) {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }
+
+  window.doqup = { setContent, setFlavor, setTheme, toast };
 })();
