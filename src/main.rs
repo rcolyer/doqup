@@ -363,6 +363,19 @@ impl App {
     }
 }
 
+/// WebKitGTK animates every scroll with an ease-in-out curve that restarts on
+/// each wheel event: scrolling starts slowly, speeds up, and carries on after
+/// the wheel stops. Scroll exactly as asked instead. (The page script also
+/// takes over wheel scrolling on Linux; this covers the keyboard.)
+#[cfg(target_os = "linux")]
+fn disable_smooth_scrolling(webview: &WebView) {
+    use webkit2gtk::{SettingsExt, WebViewExt};
+    use wry::WebViewExtUnix;
+    if let Some(settings) = WebViewExt::settings(&webview.webview()) {
+        settings.set_enable_smooth_scrolling(false);
+    }
+}
+
 /// Polls the open document's modification time and reports changes, so the
 /// view follows edits made in another program.
 fn spawn_watcher(watched: Arc<Mutex<Option<PathBuf>>>, proxy: EventLoopProxy<UserEvent>) {
@@ -479,6 +492,8 @@ fn main() {
     #[cfg(not(target_os = "linux"))]
     let webview = builder.build(&window);
     let webview = webview.expect("cannot create web view");
+    #[cfg(target_os = "linux")]
+    disable_smooth_scrolling(&webview);
 
     let watched = Arc::new(Mutex::new(None));
     spawn_watcher(watched.clone(), proxy.clone());
