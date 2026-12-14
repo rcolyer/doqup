@@ -168,7 +168,10 @@ enum View {
 struct App {
     window: Window,
     webview: WebView,
-    menu: AppMenu,
+    /// Never dropped: tearing down a GTK menu bar makes muda remove each
+    /// shortcut, and GTK warns that none is installed, once per shortcut.
+    /// It lives until the program ends anyway.
+    menu: std::mem::ManuallyDrop<AppMenu>,
     proxy: EventLoopProxy<UserEvent>,
     flavor: Flavor,
     doc: Option<PathBuf>,
@@ -839,7 +842,7 @@ fn main() {
     let mut app = App {
         window,
         webview,
-        menu: app_menu,
+        menu: std::mem::ManuallyDrop::new(app_menu),
         proxy,
         flavor,
         doc: None,
