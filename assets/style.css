@@ -21,7 +21,9 @@
 }
 
 * { box-sizing: border-box; }
-html { background: var(--bg); color: var(--fg); }
+/* Jumps to #targets stop below the sticky toolbar. app.js sets the exact
+   value from the toolbar's height, which grows when it wraps. */
+html { background: var(--bg); color: var(--fg); scroll-padding-top: 56px; }
 body {
   margin: 0;
   font: 16px/1.6 -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans", Helvetica, Arial, sans-serif;

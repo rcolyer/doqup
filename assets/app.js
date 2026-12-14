@@ -252,7 +252,18 @@ window.MathJax = {
     }
   }
 
+  // Keep #target jumps clear of the sticky toolbar, whatever its height.
+  function trackToolbarHeight() {
+    const bar = document.getElementById('toolbar');
+    const update = () => {
+      document.documentElement.style.scrollPaddingTop = bar.offsetHeight + 12 + 'px';
+    };
+    update();
+    new ResizeObserver(update).observe(bar);
+  }
+
   document.addEventListener('DOMContentLoaded', () => {
+    trackToolbarHeight();
     document.querySelectorAll('#toolbar button[data-cmd]').forEach((b) => {
       b.addEventListener('click', () => send({ cmd: b.dataset.cmd }));
     });
