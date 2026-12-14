@@ -183,21 +183,7 @@ body {
 /* Print ------------------------------------------------------------------ */
 @page { margin: 18mm 16mm; }
 @media print {
-  #toolbar, .context-menu {
-  position: fixed; z-index: 20; min-width: 160px; padding: 4px;
-  background: var(--bg); color: var(--fg); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18); font-size: 13px; user-select: none;
-}
-.context-menu[hidden] { display: none; }
-.context-menu button {
-  display: block; width: 100%; text-align: left; font: inherit; color: inherit;
-  background: none; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer;
-}
-.context-menu button:hover, .context-menu button:focus { background: var(--subtle-bg); outline: none; }
-#history-menu { max-width: min(480px, calc(100vw - 8px)); max-height: calc(100vh - 16px); overflow-y: auto; }
-#history-menu button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-
-#toast { display: none !important; }
+  #toolbar, #toast, .context-menu, #path-tip, .modal { display: none !important; }
   html, body { background: #fff; color: #000; }
   .markdown-body { max-width: none; padding: 0; font-size: 11pt; }
   .markdown-body a.anchor { display: none; }
