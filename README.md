@@ -1,0 +1,102 @@
+# doqup
+
+A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and macOS.
+
+- **GitHub Flavored Markdown** (toggle, on by default): tables, task lists, strikethrough,
+  autolinks, footnotes, alerts (`> [!NOTE]`), emoji shortcodes (`:tada:`), and math in
+  `` $`…`$ `` and ```` ```math ```` blocks.
+- **Pandoc extensions** (toggle, on by default): title blocks (`% Title`) and YAML
+  metadata, footnotes and inline footnotes (`^[…]`), definition lists, sub/superscript
+  (`H~2~O`, `x^2^`), grid tables, attributes on headings, code, links and images
+  (`{#id .class key=val}`), fenced divs (`::: {.warning}`), bracketed spans
+  (`[text]{.smallcaps}`), implicit figures, table captions (`Table: …`) and smart punctuation.
+- **Syntax highlighting** of fenced code, done in Rust with
+  [syntect](https://github.com/trishume/syntect) (light theme, dark theme on dark screens).
+- **MathJax** for `$inline$` and `$$display$$` TeX math, bundled so it works offline.
+- **Printing** through the system print dialog, with a print stylesheet.
+- **PDF export** to a file, from the window or the command line.
+- Live reload when the file changes on disk, links between Markdown files, relative
+  images, drag and drop, zoom, and light/dark appearance.
+
+The toggles are in the toolbar and in the **View** menu.
+
+## Usage
+
+```sh
+doqup [OPTIONS] [FILE]
+
+    --pdf <OUT>      Export FILE to the PDF file OUT and exit
+    --no-gfm         Start with GitHub Flavored Markdown switched off
+    --no-pandoc      Start with Pandoc extensions switched off
+    -h, --help       Show this help
+    -V, --version    Show the version
+```
+
+Open [`examples/sample.md`](examples/sample.md) for a tour of every feature.
+
+| Action                      | Shortcut (⌘ on macOS)  |
+|-----------------------------|------------------------|
+| Open                        | Ctrl+O                 |
+| Reload                      | Ctrl+R                 |
+| Print                       | Ctrl+P                 |
+| Export PDF                  | Ctrl+Shift+E           |
+| Toggle GitHub Flavored      | Ctrl+Shift+G           |
+| Toggle Pandoc               | Ctrl+Shift+D           |
+| Zoom in / out / actual size | Ctrl+= / Ctrl+- / Ctrl+0 |
+
+## Building
+
+Requires Rust 1.88 or newer.
+
+**Linux** needs WebKitGTK 4.1 and GTK 3 development files:
+
+```sh
+# Debian / Ubuntu
+sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev
+# Fedora
+sudo dnf install webkit2gtk4.1-devel gtk3-devel
+# Arch
+sudo pacman -S webkit2gtk-4.1 gtk3
+```
+
+**Windows** uses the WebView2 runtime, which ships with Windows 10 and 11.
+**macOS** uses the system WKWebView (macOS 11 or newer).
+
+```sh
+cargo build --release
+./target/release/doqup README.md
+```
+
+## How it works
+
+| Part | Where |
+|------|-------|
+| Markdown → HTML (comrak, with the GFM and Pandoc option sets) | `src/render.rs` |
+| Pandoc syntax comrak lacks (metadata, divs, spans, figures, captions) | `src/pandoc.rs` |
+| Window, menu, IPC, live reload, command line | `src/main.rs`, `src/menu.rs` |
+| `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
+| PDF export per platform | `src/pdf.rs` |
+| File dialogs | `src/dialogs.rs` |
+| Page script, styles, MathJax | `assets/` |
+
+The document is rendered to HTML in Rust and shown in the platform's web view
+([wry](https://github.com/tauri-apps/wry)). The page is served from the URL of the
+document's folder, so relative links and images (`../img.png` included) resolve to
+real files. Raw HTML in a document is shown, but a Content-Security-Policy stops it
+from running scripts.
+
+PDF export uses each platform's own print engine, so the PDF matches the printout:
+GTK's print-to-file on Linux, WebView2's `PrintToPdf` on Windows, and an
+`NSPrintOperation` save job on macOS.
+
+## Testing status
+
+The Linux build is tested end to end: rendering, toggles, live reload, link
+navigation, the print dialog, and PDF export from both the window and `--pdf`.
+The Windows and macOS code type-checks and passes clippy for
+`x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but has not been run on
+those systems yet; CI (`.github/workflows/ci.yml`) builds and tests all three.
+
+## License
+
+MIT. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.

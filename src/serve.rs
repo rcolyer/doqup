@@ -1,0 +1,223 @@
+//! The `doqup:` custom protocol: the page shell, its assets, and files of the
+//! open document's folder.
+//!
+//! The page for a document is served at the URL of the document's folder
+//! (`doqup://localhost/fs/home/me/notes/`), so relative links and images in the
+//! Markdown, `../` included, resolve to real files without any rewriting.
+
+use std::borrow::Cow;
+use std::path::{Path, PathBuf};
+
+use wry::http::{Request, Response, StatusCode, header};
+
+pub const SCHEME: &str = "doqup";
+
+/// Where pages of the custom protocol live. WebView2 maps custom schemes onto
+/// `http://<scheme>.localhost`.
+#[cfg(target_os = "windows")]
+pub const ORIGIN: &str = "http://doqup.localhost";
+#[cfg(not(target_os = "windows"))]
+pub const ORIGIN: &str = "doqup://localhost";
+
+const FS_PREFIX: &str = "/fs";
+const ASSET_PREFIX: &str = "/__doqup__/";
+
+const INDEX_HTML: &str = include_str!("../assets/index.html");
+const APP_JS: &[u8] = include_bytes!("../assets/app.js");
+const STYLE_CSS: &[u8] = include_bytes!("../assets/style.css");
+const MATHJAX_JS: &[u8] = include_bytes!("../assets/tex-svg-full.js");
+
+/// Scripts come only from the app itself: raw HTML in a document may style
+/// itself but cannot run code with access to the app's IPC.
+const CSP: &str = "default-src 'self' doqup: http://doqup.localhost; \
+    script-src 'self' doqup: http://doqup.localhost; \
+    style-src 'self' doqup: http://doqup.localhost 'unsafe-inline'; \
+    img-src * data: blob: doqup:; media-src * data: blob: doqup:; font-src * data: doqup:; \
+    connect-src 'self' doqup: http://doqup.localhost; object-src 'none'; frame-src 'none'";
+
+fn platform() -> &'static str {
+    if cfg!(target_os = "windows") {
+        "windows"
+    } else if cfg!(target_os = "macos") {
+        "macos"
+    } else {
+        "linux"
+    }
+}
+
+fn index_html() -> String {
+    let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
+    INDEX_HTML.replace("{{PLATFORM}}", platform()).replace("{{MOD}}", modifier)
+}
+
+/// The page URL for documents in `dir`.
+pub fn dir_url(dir: &Path) -> String {
+    let mut s = dir.to_string_lossy().replace('\\', "/");
+    if !s.starts_with('/') {
+        s.insert(0, '/');
+    }
+    if !s.ends_with('/') {
+        s.push('/');
+    }
+    format!("{ORIGIN}{FS_PREFIX}{}", percent_encode(&s))
+}
+
+/// True for URLs of the page itself (the shell at a folder URL), which the
+/// web view may navigate to. Everything else is a link to follow outside.
+pub fn is_page_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix(ORIGIN) else { return false };
+    let path = rest.split(['#', '?']).next().unwrap_or("");
+    path.is_empty() || path.ends_with('/')
+}
+
+/// The local file a URL of ours points at, with its `#fragment` if any.
+pub fn file_for_url(url: &str) -> Option<(PathBuf, Option<String>)> {
+    let rest = url.strip_prefix(ORIGIN)?;
+    let (rest, fragment) = match rest.split_once('#') {
+        Some((r, f)) => (r, Some(percent_decode(f)).filter(|f| !f.is_empty())),
+        None => (rest, None),
+    };
+    let path = rest.split('?').next().unwrap_or("");
+    Some((fs_path(path)?, fragment))
+}
+
+/// Maps a URL path under `/fs` to a file path.
+fn fs_path(url_path: &str) -> Option<PathBuf> {
+    let rest = url_path.strip_prefix(FS_PREFIX)?;
+    let decoded = percent_decode(rest);
+    if cfg!(target_os = "windows") {
+        // "/C:/Users/me" -> "C:/Users/me"; "//server/share" stays a UNC path.
+        let trimmed = if decoded.as_bytes().get(2) == Some(&b':') { &decoded[1..] } else { &decoded[..] };
+        Some(PathBuf::from(trimmed.replace('/', "\\")))
+    } else {
+        Some(PathBuf::from(decoded))
+    }
+}
+
+pub fn respond(req: &Request<Vec<u8>>, syntax_css: &[u8]) -> Response<Cow<'static, [u8]>> {
+    let path = req.uri().path();
+    if let Some(asset) = path.strip_prefix(ASSET_PREFIX) {
+        return match asset {
+            "app.js" => ok("text/javascript; charset=utf-8", Cow::Borrowed(APP_JS)),
+            "style.css" => ok("text/css; charset=utf-8", Cow::Borrowed(STYLE_CSS)),
+            "syntax.css" => ok("text/css; charset=utf-8", Cow::Owned(syntax_css.to_vec())),
+            "mathjax.js" => ok("text/javascript; charset=utf-8", Cow::Borrowed(MATHJAX_JS)),
+            _ => not_found(),
+        };
+    }
+    if path == "/" || path.ends_with('/') {
+        let mut res = ok("text/html; charset=utf-8", Cow::Owned(index_html().into_bytes()));
+        res.headers_mut().insert("Content-Security-Policy", CSP.parse().unwrap());
+        return res;
+    }
+    let Some(file) = fs_path(path) else { return not_found() };
+    match std::fs::read(&file) {
+        Ok(bytes) => ok(mime_for(&file), Cow::Owned(bytes)),
+        Err(_) => not_found(),
+    }
+}
+
+fn ok(mime: &str, body: Cow<'static, [u8]>) -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(header::CONTENT_TYPE, mime)
+        .header(header::CACHE_CONTROL, "no-cache")
+        .body(body)
+        .unwrap()
+}
+
+fn not_found() -> Response<Cow<'static, [u8]>> {
+    Response::builder()
+        .status(StatusCode::NOT_FOUND)
+        .header(header::CONTENT_TYPE, "text/plain")
+        .body(Cow::Borrowed(&b"not found"[..]))
+        .unwrap()
+}
+
+fn mime_for(path: &Path) -> &'static str {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" | "jfif" => "image/jpeg",
+        "gif" => "image/gif",
+        "svg" => "image/svg+xml",
+        "webp" => "image/webp",
+        "avif" => "image/avif",
+        "bmp" => "image/bmp",
+        "ico" => "image/x-icon",
+        "css" => "text/css",
+        "js" | "mjs" => "text/javascript",
+        "html" | "htm" => "text/html",
+        "json" => "application/json",
+        "pdf" => "application/pdf",
+        "mp4" | "m4v" => "video/mp4",
+        "webm" => "video/webm",
+        "ogv" => "video/ogg",
+        "mp3" => "audio/mpeg",
+        "ogg" | "oga" => "audio/ogg",
+        "wav" => "audio/wav",
+        "woff" => "font/woff",
+        "woff2" => "font/woff2",
+        "ttf" => "font/ttf",
+        "otf" => "font/otf",
+        "txt" | "md" | "markdown" => "text/plain; charset=utf-8",
+        _ => "application/octet-stream",
+    }
+}
+
+fn percent_encode(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for b in s.bytes() {
+        if b.is_ascii_alphanumeric() || b"-._~/:@!$&'()*+,;=".contains(&b) {
+            out.push(b as char);
+        } else {
+            out.push_str(&format!("%{b:02X}"));
+        }
+    }
+    out
+}
+
+fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hex = |b: u8| (b as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hex(bytes[i + 1]), hex(bytes[i + 2])) {
+                out.push((h * 16 + l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_os = "windows"))]
+    #[test]
+    fn url_round_trip() {
+        let url = dir_url(Path::new("/home/me/My Notes/ü"));
+        assert_eq!(url, "doqup://localhost/fs/home/me/My%20Notes/%C3%BC/");
+        assert!(is_page_url(&url));
+        assert!(is_page_url(&format!("{url}#intro")));
+        let (p, frag) = file_for_url(&format!("{url}img%20one.png#x")).unwrap();
+        assert_eq!(p, PathBuf::from("/home/me/My Notes/ü/img one.png"));
+        assert_eq!(frag.as_deref(), Some("x"));
+        assert!(!is_page_url(&format!("{url}other.md")));
+        assert!(!is_page_url("https://example.com/"));
+    }
+
+    #[test]
+    fn decode_edge_cases() {
+        assert_eq!(percent_decode("a%2"), "a%2");
+        assert_eq!(percent_decode("%41%zz"), "A%zz");
+        assert_eq!(percent_decode("%41"), "A");
+    }
+}

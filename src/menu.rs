@@ -1,0 +1,125 @@
+//! The native menu bar.
+
+use muda::accelerator::Accelerator;
+use muda::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use tao::window::Window;
+
+use crate::render::Flavor;
+
+pub const OPEN: &str = "open";
+pub const RELOAD: &str = "reload";
+pub const PRINT: &str = "print";
+pub const EXPORT_PDF: &str = "export_pdf";
+pub const QUIT: &str = "quit";
+pub const GFM: &str = "gfm";
+pub const PANDOC: &str = "pandoc";
+pub const ZOOM_IN: &str = "zoom_in";
+pub const ZOOM_OUT: &str = "zoom_out";
+pub const ZOOM_RESET: &str = "zoom_reset";
+
+pub struct AppMenu {
+    menu: Menu,
+    pub gfm: CheckMenuItem,
+    pub pandoc: CheckMenuItem,
+}
+
+fn accel(s: &str) -> Option<Accelerator> {
+    s.parse().ok()
+}
+
+fn about() -> PredefinedMenuItem {
+    let meta = AboutMetadata {
+        name: Some("doqup".into()),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        comments: Some(env!("CARGO_PKG_DESCRIPTION").into()),
+        license: Some(env!("CARGO_PKG_LICENSE").into()),
+        ..Default::default()
+    };
+    PredefinedMenuItem::about(Some("About doqup"), Some(meta))
+}
+
+impl AppMenu {
+    pub fn new(flavor: Flavor) -> AppMenu {
+        let menu = Menu::new();
+        let gfm =
+            CheckMenuItem::with_id(GFM, "&GitHub Flavored Markdown", true, flavor.gfm, accel("CmdOrCtrl+Shift+G"));
+        let pandoc =
+            CheckMenuItem::with_id(PANDOC, "&Pandoc Extensions", true, flavor.pandoc, accel("CmdOrCtrl+Shift+D"));
+
+        let open = MenuItem::with_id(OPEN, "&Open…", true, accel("CmdOrCtrl+O"));
+        let reload = MenuItem::with_id(RELOAD, "&Reload", true, accel("CmdOrCtrl+R"));
+        let print = MenuItem::with_id(PRINT, "&Print…", true, accel("CmdOrCtrl+P"));
+        let export = MenuItem::with_id(EXPORT_PDF, "&Export PDF…", true, accel("CmdOrCtrl+Shift+E"));
+        let sep = PredefinedMenuItem::separator;
+
+        #[cfg(target_os = "macos")]
+        {
+            let app = Submenu::with_items(
+                "doqup",
+                true,
+                &[
+                    &about(),
+                    &sep(),
+                    &PredefinedMenuItem::services(None),
+                    &sep(),
+                    &PredefinedMenuItem::hide(None),
+                    &PredefinedMenuItem::hide_others(None),
+                    &PredefinedMenuItem::show_all(None),
+                    &sep(),
+                    &PredefinedMenuItem::quit(None),
+                ],
+            )
+            .unwrap();
+            menu.append(&app).unwrap();
+        }
+
+        let file = Submenu::with_items("&File", true, &[&open, &reload, &sep(), &print, &export]).unwrap();
+        #[cfg(not(target_os = "macos"))]
+        file.append_items(&[&sep(), &MenuItem::with_id(QUIT, "&Quit", true, accel("CmdOrCtrl+Q"))]).unwrap();
+
+        let edit = Submenu::with_items(
+            "&Edit",
+            true,
+            &[&PredefinedMenuItem::copy(None), &PredefinedMenuItem::select_all(None)],
+        )
+        .unwrap();
+
+        let view = Submenu::with_items(
+            "&View",
+            true,
+            &[
+                &gfm,
+                &pandoc,
+                &sep(),
+                &MenuItem::with_id(ZOOM_IN, "Zoom &In", true, accel("CmdOrCtrl+Equal")),
+                &MenuItem::with_id(ZOOM_OUT, "Zoom &Out", true, accel("CmdOrCtrl+Minus")),
+                &MenuItem::with_id(ZOOM_RESET, "&Actual Size", true, accel("CmdOrCtrl+Digit0")),
+            ],
+        )
+        .unwrap();
+        menu.append_items(&[&file, &edit, &view]).unwrap();
+
+        #[cfg(not(target_os = "macos"))]
+        menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
+
+        AppMenu { menu, gfm, pandoc }
+    }
+
+    pub fn attach(&self, window: &Window) {
+        #[cfg(target_os = "linux")]
+        {
+            use tao::platform::unix::WindowExtUnix;
+            let _ = self.menu.init_for_gtk_window(window.gtk_window(), window.default_vbox());
+        }
+        #[cfg(target_os = "windows")]
+        {
+            use tao::platform::windows::WindowExtWindows;
+            let _ = unsafe { self.menu.init_for_hwnd(window.hwnd()) };
+        }
+        #[cfg(target_os = "macos")]
+        {
+            let _ = window;
+            self.menu.init_for_nsapp();
+        }
+    }
+}

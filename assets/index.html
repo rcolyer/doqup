@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>doqup</title>
+<link rel="stylesheet" href="/__doqup__/style.css">
+<link rel="stylesheet" href="/__doqup__/syntax.css">
+<script src="/__doqup__/app.js"></script>
+<script src="/__doqup__/mathjax.js" defer></script>
+</head>
+<body data-platform="{{PLATFORM}}">
+<nav id="toolbar" aria-label="Document">
+  <button type="button" data-cmd="open" title="Open a Markdown file ({{MOD}}+O)">Open…</button>
+  <button type="button" data-cmd="reload" title="Reload from disk ({{MOD}}+R)">Reload</button>
+  <span class="sep"></span>
+  <label title="GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks, alerts, emoji">
+    <input type="checkbox" id="opt-gfm" checked> GitHub Flavored
+  </label>
+  <label title="Pandoc extensions: title blocks, footnotes, definition lists, sub/superscript, grid tables, attributes, fenced divs, spans, smart punctuation">
+    <input type="checkbox" id="opt-pandoc" checked> Pandoc
+  </label>
+  <span class="sep"></span>
+  <button type="button" data-cmd="print" title="Print ({{MOD}}+P)">Print…</button>
+  <button type="button" data-cmd="export_pdf" title="Export as PDF ({{MOD}}+Shift+E)">Export PDF…</button>
+  <span id="doc-name"></span>
+</nav>
+<main id="content" class="markdown-body">
+  <div class="welcome">
+    <h1>doqup</h1>
+    <p>Open a Markdown file with <kbd>{{MOD}}</kbd>+<kbd>O</kbd>, or drop one on this window.</p>
+  </div>
+</main>
+<div id="toast" role="status" aria-live="polite"></div>
+</body>
+</html>

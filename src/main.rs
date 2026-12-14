@@ -1,0 +1,534 @@
+// Release builds on Windows are GUI apps: no console window.
+#![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
+
+mod dialogs;
+mod menu;
+mod pandoc;
+mod pdf;
+mod render;
+mod serve;
+
+use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration, SystemTime};
+
+use serde::Deserialize;
+use tao::dpi::LogicalSize;
+use tao::event::{Event, WindowEvent};
+use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
+use tao::window::{Window, WindowBuilder};
+use wry::{DragDropEvent, WebView, WebViewBuilder};
+
+use crate::menu::AppMenu;
+use crate::render::Flavor;
+
+const USAGE: &str = "\
+doqup - Markdown viewer
+
+USAGE:
+    doqup [OPTIONS] [FILE]
+
+OPTIONS:
+    --pdf <OUT>      Export FILE to the PDF file OUT and exit
+    --no-gfm         Start with GitHub Flavored Markdown switched off
+    --no-pandoc      Start with Pandoc extensions switched off
+    -h, --help       Show this help
+    -V, --version    Show the version
+";
+
+pub enum UserEvent {
+    Menu(muda::MenuEvent),
+    Ipc(String),
+    Navigate(String),
+    FileChanged,
+    Dropped(PathBuf),
+    ExportDone(PathBuf, Result<(), String>),
+}
+
+#[derive(Debug, Default)]
+struct Cli {
+    file: Option<PathBuf>,
+    pdf: Option<PathBuf>,
+    flavor: Flavor,
+}
+
+fn parse_args() -> Result<Cli, String> {
+    let mut cli = Cli::default();
+    let mut args = std::env::args_os().skip(1);
+    while let Some(arg) = args.next() {
+        match arg.to_str() {
+            Some("-h" | "--help") => {
+                print!("{USAGE}");
+                std::process::exit(0);
+            }
+            Some("-V" | "--version") => {
+                println!("doqup {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
+            }
+            Some("--pdf") => cli.pdf = Some(args.next().ok_or("--pdf needs an output file")?.into()),
+            Some("--no-gfm") => cli.flavor.gfm = false,
+            Some("--no-pandoc") => cli.flavor.pandoc = false,
+            // macOS passes this when launched from Finder.
+            Some(s) if s.starts_with("-psn_") => {}
+            Some(s) if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
+            _ if cli.file.is_none() => cli.file = Some(arg.into()),
+            _ => return Err("only one file can be opened".into()),
+        }
+    }
+    if cli.pdf.is_some() && cli.file.is_none() {
+        return Err("--pdf needs an input file".into());
+    }
+    Ok(cli)
+}
+
+/// Messages from the page script.
+#[derive(Deserialize)]
+#[serde(tag = "cmd", rename_all = "snake_case")]
+enum Ipc {
+    Ready,
+    Rendered,
+    Open,
+    Reload,
+    Print,
+    ExportPdf,
+    Quit,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Flavor { gfm: bool, pandoc: bool },
+    Link { href: String },
+}
+
+struct App {
+    window: Window,
+    webview: WebView,
+    menu: AppMenu,
+    proxy: EventLoopProxy<UserEvent>,
+    flavor: Flavor,
+    doc: Option<PathBuf>,
+    /// The document the watcher thread checks for changes.
+    watched: Arc<Mutex<Option<PathBuf>>>,
+    /// The page script has started and can take content.
+    ready: bool,
+    /// The last content pushed has finished rendering (math, images).
+    rendered: bool,
+    /// Export waiting for rendering to finish.
+    pending_export: Option<PathBuf>,
+    exporting: bool,
+    /// Command line `--pdf`: quit once the export is done.
+    batch: bool,
+    zoom: f64,
+}
+
+fn is_markdown(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(
+        ext.as_str(),
+        "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn" | "mdtxt" | "mdtext" | "text" | "txt" | "rmd" | "qmd"
+    )
+}
+
+impl App {
+    fn set_title(&self) {
+        let title = match &self.doc {
+            Some(p) => format!("{} — doqup", p.file_name().map(|n| n.to_string_lossy()).unwrap_or_default()),
+            None => "doqup".into(),
+        };
+        self.window.set_title(&title);
+    }
+
+    fn js(&self, script: &str) {
+        if let Err(e) = self.webview.evaluate_script(script) {
+            eprintln!("doqup: script error: {e}");
+        }
+    }
+
+    fn toast(&self, text: &str, error: bool) {
+        if self.batch {
+            if error {
+                eprintln!("doqup: {text}");
+            }
+            return;
+        }
+        self.js(&format!("doqup.toast({}, {})", serde_json::to_string(text).unwrap(), error));
+    }
+
+    /// Opens `path`, moving the page to the document's folder so relative
+    /// links and images resolve. `anchor` is a heading to scroll to.
+    fn load(&mut self, path: PathBuf, anchor: Option<String>) {
+        let path = std::path::absolute(&path).unwrap_or(path);
+        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let url = serve::dir_url(&dir);
+        let same_page = self.webview.url().map(|u| u.split('#').next() == Some(url.as_str())).unwrap_or(false);
+        self.doc = Some(path.clone());
+        *self.watched.lock().unwrap() = Some(path);
+        self.set_title();
+        if same_page && self.ready {
+            self.push(false, anchor);
+        } else {
+            self.ready = false;
+            self.rendered = false;
+            let url = match anchor {
+                Some(a) => format!("{url}#{a}"),
+                None => url,
+            };
+            if let Err(e) = self.webview.load_url(&url) {
+                eprintln!("doqup: cannot load page: {e}");
+            }
+        }
+    }
+
+    /// Renders the current document and hands it to the page.
+    fn push(&mut self, keep_scroll: bool, anchor: Option<String>) {
+        if !self.ready {
+            return;
+        }
+        let Some(path) = self.doc.clone() else {
+            self.js(&format!("doqup.setFlavor({})", serde_json::to_string(&self.flavor).unwrap()));
+            self.rendered = true;
+            return;
+        };
+        let html = match std::fs::read(&path) {
+            Ok(bytes) => render::render(&String::from_utf8_lossy(&bytes), self.flavor),
+            Err(e) => format!(
+                "<div class=\"markdown-alert markdown-alert-caution\"><p class=\"markdown-alert-title\">Cannot open {}</p><p>{}</p></div>",
+                pandoc::escape_html(&path.display().to_string()),
+                pandoc::escape_html(&e.to_string())
+            ),
+        };
+        let payload = serde_json::json!({
+            "html": html,
+            "name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
+            "path": path.display().to_string(),
+            "flavor": self.flavor,
+            "keepScroll": keep_scroll,
+            "anchor": anchor,
+        });
+        self.rendered = false;
+        self.js(&format!("doqup.setContent({payload})"));
+    }
+
+    fn set_flavor(&mut self, flavor: Flavor) {
+        self.flavor = flavor;
+        self.menu.gfm.set_checked(flavor.gfm);
+        self.menu.pandoc.set_checked(flavor.pandoc);
+        self.push(true, None);
+    }
+
+    fn open_dialog(&mut self) {
+        let dir = self.doc.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf);
+        if let Some(path) = dialogs::open_markdown(&self.window, dir.as_deref()) {
+            self.load(path, None);
+        }
+    }
+
+    fn export_dialog(&mut self) {
+        let Some(doc) = &self.doc else {
+            self.toast("Open a document first", true);
+            return;
+        };
+        let name = doc.file_stem().map(|s| format!("{}.pdf", s.to_string_lossy())).unwrap_or("document.pdf".into());
+        let dir = doc.parent().map(Path::to_path_buf);
+        if let Some(mut path) = dialogs::save_pdf(&self.window, dir.as_deref(), &name) {
+            if path.extension().is_none() {
+                path.set_extension("pdf");
+            }
+            self.export(path);
+        }
+    }
+
+    fn export(&mut self, path: PathBuf) {
+        if self.exporting {
+            self.toast("An export is already running", true);
+            return;
+        }
+        if !self.rendered {
+            self.pending_export = Some(path);
+            return;
+        }
+        self.exporting = true;
+        let proxy = self.proxy.clone();
+        let target = path.clone();
+        pdf::export(
+            &self.webview,
+            &self.window,
+            &path,
+            Box::new(move |result| {
+                let _ = proxy.send_event(UserEvent::ExportDone(target, result));
+            }),
+        );
+    }
+
+    fn follow_link(&mut self, href: &str) {
+        if let Some((path, anchor)) = serve::file_for_url(href) {
+            if path.is_dir() {
+                let _ = open::that_detached(&path);
+            } else if is_markdown(&path) {
+                self.load(path, anchor);
+            } else if path.exists() {
+                if let Err(e) = open::that_detached(&path) {
+                    self.toast(&format!("Cannot open {}: {e}", path.display()), true);
+                }
+            } else {
+                self.toast(&format!("Not found: {}", path.display()), true);
+            }
+            return;
+        }
+        let scheme = href.split(':').next().unwrap_or("").to_ascii_lowercase();
+        if matches!(scheme.as_str(), "http" | "https" | "mailto" | "ftp" | "tel" | "file")
+            && let Err(e) = open::that_detached(href)
+        {
+            self.toast(&format!("Cannot open {href}: {e}"), true);
+        }
+    }
+
+    fn zoom(&mut self, factor: Option<f64>) {
+        self.zoom = match factor {
+            Some(f) => (self.zoom * f).clamp(0.3, 4.0),
+            None => 1.0,
+        };
+        let _ = self.webview.zoom(self.zoom);
+    }
+
+    fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
+        match cmd {
+            menu::OPEN => self.open_dialog(),
+            menu::RELOAD => self.push(true, None),
+            menu::PRINT => {
+                if let Err(e) = self.webview.print() {
+                    self.toast(&format!("Cannot print: {e}"), true);
+                }
+            }
+            menu::EXPORT_PDF => self.export_dialog(),
+            menu::QUIT => *control_flow = ControlFlow::Exit,
+            menu::GFM => {
+                let f = Flavor { gfm: self.menu.gfm.is_checked(), ..self.flavor };
+                self.set_flavor(f);
+            }
+            menu::PANDOC => {
+                let f = Flavor { pandoc: self.menu.pandoc.is_checked(), ..self.flavor };
+                self.set_flavor(f);
+            }
+            menu::ZOOM_IN => self.zoom(Some(1.1)),
+            menu::ZOOM_OUT => self.zoom(Some(1.0 / 1.1)),
+            menu::ZOOM_RESET => self.zoom(None),
+            _ => {}
+        }
+    }
+
+    fn ipc(&mut self, msg: &str, control_flow: &mut ControlFlow) {
+        let msg: Ipc = match serde_json::from_str(msg) {
+            Ok(m) => m,
+            Err(e) => return eprintln!("doqup: bad message from page: {e}: {msg}"),
+        };
+        match msg {
+            Ipc::Ready => {
+                self.ready = true;
+                let anchor = self.webview.url().ok().and_then(|u| u.split_once('#').map(|(_, a)| a.to_string()));
+                self.push(false, anchor);
+            }
+            Ipc::Rendered => {
+                self.rendered = true;
+                if let Some(path) = self.pending_export.take() {
+                    self.export(path);
+                }
+            }
+            Ipc::Flavor { gfm, pandoc } => self.set_flavor(Flavor { gfm, pandoc }),
+            Ipc::Link { href } => self.follow_link(&href),
+            Ipc::Open => self.command(menu::OPEN, control_flow),
+            Ipc::Reload => self.command(menu::RELOAD, control_flow),
+            Ipc::Print => self.command(menu::PRINT, control_flow),
+            Ipc::ExportPdf => self.command(menu::EXPORT_PDF, control_flow),
+            Ipc::Quit => self.command(menu::QUIT, control_flow),
+            Ipc::ZoomIn => self.command(menu::ZOOM_IN, control_flow),
+            Ipc::ZoomOut => self.command(menu::ZOOM_OUT, control_flow),
+            Ipc::ZoomReset => self.command(menu::ZOOM_RESET, control_flow),
+        }
+    }
+
+    fn export_done(&mut self, path: PathBuf, result: Result<(), String>, control_flow: &mut ControlFlow) {
+        self.exporting = false;
+        match (&result, self.batch) {
+            (Ok(()), true) => println!("{}", path.display()),
+            (Ok(()), false) => self.toast(&format!("Saved {}", path.display()), false),
+            (Err(e), true) => eprintln!("doqup: PDF export failed: {e}"),
+            (Err(e), false) => self.toast(&format!("PDF export failed: {e}"), true),
+        }
+        if self.batch {
+            if result.is_err() {
+                std::process::exit(1);
+            }
+            *control_flow = ControlFlow::Exit;
+        }
+    }
+}
+
+/// Polls the open document's modification time and reports changes, so the
+/// view follows edits made in another program.
+fn spawn_watcher(watched: Arc<Mutex<Option<PathBuf>>>, proxy: EventLoopProxy<UserEvent>) {
+    std::thread::spawn(move || {
+        let stamp =
+            |p: &Path| std::fs::metadata(p).ok().map(|m| (m.modified().unwrap_or(SystemTime::UNIX_EPOCH), m.len()));
+        let mut last: Option<(PathBuf, Option<(SystemTime, u64)>)> = None;
+        loop {
+            std::thread::sleep(Duration::from_millis(400));
+            let Some(path) = watched.lock().unwrap().clone() else { continue };
+            let now = stamp(&path);
+            match &mut last {
+                Some((p, s)) if *p == path => {
+                    // A missing file is mid-save (write to temp, rename): wait.
+                    if now.is_some() && now != *s {
+                        *s = now;
+                        if proxy.send_event(UserEvent::FileChanged).is_err() {
+                            return;
+                        }
+                    }
+                }
+                _ => last = Some((path, now)),
+            }
+        }
+    });
+}
+
+/// Release builds on Windows have no console of their own; borrow the one the
+/// program was started from so `--help` and `--pdf` can report.
+#[cfg(all(target_os = "windows", not(debug_assertions)))]
+fn attach_console() {
+    use windows::Win32::System::Console::{ATTACH_PARENT_PROCESS, AttachConsole};
+    let _ = unsafe { AttachConsole(ATTACH_PARENT_PROCESS) };
+}
+
+fn main() {
+    #[cfg(all(target_os = "windows", not(debug_assertions)))]
+    attach_console();
+    let cli = match parse_args() {
+        Ok(cli) => cli,
+        Err(e) => {
+            eprintln!("doqup: {e}\n\n{USAGE}");
+            std::process::exit(2);
+        }
+    };
+    let batch = cli.pdf.is_some();
+
+    let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    let proxy = event_loop.create_proxy();
+
+    let window = WindowBuilder::new()
+        .with_title("doqup")
+        .with_inner_size(LogicalSize::new(980.0, 860.0))
+        .with_min_inner_size(LogicalSize::new(420.0, 300.0))
+        .with_visible(!batch)
+        .build(&event_loop)
+        .expect("cannot create window");
+
+    let app_menu = AppMenu::new(cli.flavor);
+    if !batch {
+        app_menu.attach(&window);
+    }
+    {
+        let proxy = Mutex::new(proxy.clone());
+        muda::MenuEvent::set_event_handler(Some(Arc::new(move |e: muda::MenuEvent| {
+            let _ = proxy.lock().unwrap().send_event(UserEvent::Menu(e));
+        })));
+    }
+
+    let start_url = match &cli.file {
+        Some(f) => {
+            let abs = std::path::absolute(f).unwrap_or(f.clone());
+            serve::dir_url(abs.parent().unwrap_or(Path::new("/")))
+        }
+        None => format!("{}/", serve::ORIGIN),
+    };
+
+    let syntax_css: Arc<[u8]> = render::syntax_css().into_bytes().into();
+    let ipc_proxy = proxy.clone();
+    let nav_proxy = proxy.clone();
+    let drop_proxy = proxy.clone();
+    let builder = WebViewBuilder::new()
+        .with_url(&start_url)
+        .with_custom_protocol(serve::SCHEME.into(), move |_id, req| serve::respond(&req, &syntax_css))
+        .with_ipc_handler(move |req| {
+            let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
+        })
+        .with_navigation_handler(move |url| {
+            if serve::is_page_url(&url) || url.starts_with("about:") {
+                true
+            } else {
+                let _ = nav_proxy.send_event(UserEvent::Navigate(url));
+                false
+            }
+        })
+        .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+        .with_drag_drop_handler(move |event| {
+            if let DragDropEvent::Drop { paths, .. } = event
+                && let Some(p) = paths.into_iter().next()
+            {
+                let _ = drop_proxy.send_event(UserEvent::Dropped(p));
+            }
+            true
+        })
+        .with_devtools(cfg!(debug_assertions))
+        .with_clipboard(true);
+
+    #[cfg(target_os = "linux")]
+    let webview = {
+        use tao::platform::unix::WindowExtUnix;
+        use wry::WebViewBuilderExtUnix;
+        builder.build_gtk(window.default_vbox().expect("tao window has no vbox"))
+    };
+    #[cfg(not(target_os = "linux"))]
+    let webview = builder.build(&window);
+    let webview = webview.expect("cannot create web view");
+
+    let watched = Arc::new(Mutex::new(None));
+    spawn_watcher(watched.clone(), proxy.clone());
+
+    let mut app = App {
+        window,
+        webview,
+        menu: app_menu,
+        proxy,
+        flavor: cli.flavor,
+        doc: None,
+        watched,
+        ready: false,
+        rendered: false,
+        pending_export: None,
+        exporting: false,
+        batch,
+        zoom: 1.0,
+    };
+    if let Some(file) = cli.file {
+        let file = std::path::absolute(&file).unwrap_or(file);
+        if batch && !file.is_file() {
+            eprintln!("doqup: cannot read {}", file.display());
+            std::process::exit(1);
+        }
+        app.doc = Some(file.clone());
+        *app.watched.lock().unwrap() = Some(file);
+        app.set_title();
+    }
+    if let Some(out) = cli.pdf {
+        app.pending_export = Some(std::path::absolute(&out).unwrap_or(out));
+    }
+
+    event_loop.run(move |event, _, control_flow| {
+        *control_flow = ControlFlow::Wait;
+        match event {
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => *control_flow = ControlFlow::Exit,
+            // macOS: a file opened from Finder ("Open With", double click).
+            Event::Opened { urls } => {
+                if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {
+                    app.load(path, None);
+                }
+            }
+            Event::UserEvent(UserEvent::Menu(e)) => app.command(e.id.0.as_str(), control_flow),
+            Event::UserEvent(UserEvent::Ipc(msg)) => app.ipc(&msg, control_flow),
+            Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
+            Event::UserEvent(UserEvent::FileChanged) => app.push(true, None),
+            Event::UserEvent(UserEvent::Dropped(path)) => app.load(path, None),
+            Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
+            _ => {}
+        }
+    });
+}

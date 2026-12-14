@@ -1,0 +1,158 @@
+// doqup page script. Rust pushes rendered HTML in with doqup.setContent();
+// the page typesets math and reports back over window.ipc.
+
+window.MathJax = {
+  tex: {
+    packages: { '[+]': ['ams', 'boldsymbol', 'mathtools', 'physics', 'cancel', 'color', 'mhchem'] },
+    tags: 'ams',
+  },
+  svg: { fontCache: 'local' },
+  startup: { typeset: false },
+  options: { enableMenu: false },
+};
+
+(function () {
+  'use strict';
+
+  function send(msg) {
+    if (window.ipc) window.ipc.postMessage(JSON.stringify(msg));
+  }
+
+  let generation = 0;
+  let toastTimer = null;
+
+  function mathJaxReady() {
+    return new Promise((resolve) => {
+      const wait = () => {
+        if (window.MathJax && MathJax.startup && MathJax.startup.promise) {
+          MathJax.startup.promise.then(resolve, resolve);
+        } else {
+          setTimeout(wait, 20);
+        }
+      };
+      wait();
+    });
+  }
+
+  async function typesetMath(root, gen) {
+    const nodes = root.querySelectorAll('[data-math-style]');
+    if (nodes.length === 0) return;
+    await mathJaxReady();
+    if (!MathJax.tex2svgPromise) return;
+    // tex2svg() outside a typeset pass does not add MathJax's stylesheet,
+    // which among other things hides the assistive MathML copy.
+    if (!document.getElementById('MJX-SVG-styles')) {
+      document.head.appendChild(MathJax.svgStylesheet());
+    }
+    MathJax.texReset();
+    for (const el of nodes) {
+      if (gen !== generation) return; // superseded by newer content
+      const display = el.dataset.mathStyle === 'display';
+      const tex = el.textContent.trim();
+      try {
+        const out = await MathJax.tex2svgPromise(tex, { display });
+        el.replaceChildren(out);
+        el.classList.add('math', display ? 'math-display' : 'math-inline');
+      } catch (err) {
+        el.classList.add('math-error');
+        el.title = String(err && err.message || err);
+      }
+    }
+  }
+
+  function setFlavor(flavor) {
+    document.getElementById('opt-gfm').checked = !!flavor.gfm;
+    document.getElementById('opt-pandoc').checked = !!flavor.pandoc;
+  }
+
+  async function setContent(payload) {
+    const gen = ++generation;
+    const content = document.getElementById('content');
+    const scroll = payload.keepScroll ? window.scrollY : 0;
+    content.innerHTML = payload.html;
+    document.getElementById('doc-name').textContent = payload.name || '';
+    document.getElementById('doc-name').title = payload.path || '';
+    setFlavor(payload.flavor);
+    const heading = content.querySelector('#title-block-header .title, h1');
+    document.title = (heading && heading.textContent.trim()) || payload.name || 'doqup';
+    window.scrollTo(0, scroll);
+    await typesetMath(content, gen);
+    if (gen !== generation) return;
+    window.scrollTo(0, scroll);
+    if (payload.anchor) {
+      const target = document.getElementById(payload.anchor);
+      if (target) target.scrollIntoView();
+    }
+    // Wait for images so a PDF export taken now is complete.
+    await Promise.all(Array.from(content.querySelectorAll('img')).map((img) =>
+      img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })));
+    if (gen === generation) send({ cmd: 'rendered' });
+  }
+
+  function toast(text, isError) {
+    const el = document.getElementById('toast');
+    el.textContent = text;
+    el.className = isError ? 'show error' : 'show';
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { el.className = ''; }, isError ? 7000 : 3500);
+  }
+
+  function onLinkClick(event) {
+    const a = event.target.closest('a[href]');
+    if (!a || event.defaultPrevented) return;
+    const href = a.getAttribute('href');
+    if (href.startsWith('#')) {
+      event.preventDefault();
+      const target = document.getElementById(decodeURIComponent(href.slice(1)));
+      if (target) target.scrollIntoView({ behavior: 'smooth' });
+      return;
+    }
+    event.preventDefault();
+    send({ cmd: 'link', href: a.href });
+  }
+
+  function onKey(event) {
+    // On Windows the web view has the keyboard, so the menu's shortcuts are
+    // handled here. Elsewhere the native menu handles them.
+    if (document.body.dataset.platform !== 'windows') return;
+    if (!event.ctrlKey || event.altKey) return;
+    const key = event.key.toLowerCase();
+    const map = {
+      'o': 'open', 'r': 'reload', 'p': 'print', 'q': 'quit',
+      '=': 'zoom_in', '+': 'zoom_in', '-': 'zoom_out', '0': 'zoom_reset',
+    };
+    if (event.shiftKey && (key === 'g' || key === 'd')) {
+      event.preventDefault();
+      const box = document.getElementById(key === 'g' ? 'opt-gfm' : 'opt-pandoc');
+      box.checked = !box.checked;
+      box.dispatchEvent(new Event('change'));
+      return;
+    }
+    let cmd = null;
+    if (event.shiftKey && key === 'e') cmd = 'export_pdf';
+    else if (!event.shiftKey || key === '+') cmd = map[key] || null;
+    if (event.key === 'F5') cmd = 'reload';
+    if (cmd) {
+      event.preventDefault();
+      send({ cmd });
+    }
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    document.querySelectorAll('#toolbar button[data-cmd]').forEach((b) => {
+      b.addEventListener('click', () => send({ cmd: b.dataset.cmd }));
+    });
+    const flavorChanged = () => send({
+      cmd: 'flavor',
+      gfm: document.getElementById('opt-gfm').checked,
+      pandoc: document.getElementById('opt-pandoc').checked,
+    });
+    document.getElementById('opt-gfm').addEventListener('change', flavorChanged);
+    document.getElementById('opt-pandoc').addEventListener('change', flavorChanged);
+    document.getElementById('content').addEventListener('click', onLinkClick);
+    document.addEventListener('keydown', onKey);
+    send({ cmd: 'ready' });
+  });
+
+  window.doqup = { setContent, setFlavor, toast };
+})();
