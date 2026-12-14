@@ -1,0 +1,197 @@
+//! Back and forward history of the documents and `#targets` viewed since
+//! launch.
+//!
+//! doqup keeps this itself rather than using the web view's history, which
+//! sees neither documents shown in the same page nor the scroll position
+//! each step was left at.
+
+use std::path::PathBuf;
+
+/// How many steps are kept; older ones are dropped.
+const LIMIT: usize = 200;
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    /// Unique for the session. The page tags its scroll reports with it, so
+    /// a report arriving late still updates the step it belongs to.
+    pub id: u64,
+    pub path: PathBuf,
+    /// The `#target` the step went to, if any.
+    pub anchor: Option<String>,
+    /// What the history menus show.
+    pub label: String,
+    /// Where the view was last scrolled to on this step.
+    pub scroll: f64,
+}
+
+#[derive(Debug, Default)]
+pub struct History {
+    entries: Vec<Entry>,
+    index: usize,
+    next_id: u64,
+}
+
+impl History {
+    pub fn current(&self) -> Option<&Entry> {
+        self.entries.get(self.index)
+    }
+
+    /// Adds a step after the current one, dropping any forward steps, as a
+    /// browser does. Returns the new step's id.
+    pub fn visit(&mut self, path: PathBuf, anchor: Option<String>, label: String) -> u64 {
+        if !self.entries.is_empty() {
+            self.entries.truncate(self.index + 1);
+        }
+        self.next_id += 1;
+        let id = self.next_id;
+        self.entries.push(Entry { id, path, anchor, label, scroll: 0.0 });
+        if self.entries.len() > LIMIT {
+            self.entries.remove(0);
+        }
+        self.index = self.entries.len() - 1;
+        id
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        !self.entries.is_empty() && self.index > 0
+    }
+
+    #[cfg(test)]
+    pub fn can_go_forward(&self) -> bool {
+        self.index + 1 < self.entries.len()
+    }
+
+    /// Moves to step `index`, returning it, or `None` if there is no such
+    /// step or it is the current one.
+    pub fn go_to(&mut self, index: usize) -> Option<&Entry> {
+        if index >= self.entries.len() || index == self.index {
+            return None;
+        }
+        self.index = index;
+        self.entries.get(index)
+    }
+
+    pub fn back(&mut self) -> Option<&Entry> {
+        if !self.can_go_back() {
+            return None;
+        }
+        self.go_to(self.index - 1)
+    }
+
+    pub fn forward(&mut self) -> Option<&Entry> {
+        self.go_to(self.index + 1)
+    }
+
+    /// Records the scroll position of the step with this id.
+    pub fn set_scroll(&mut self, id: u64, scroll: f64) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.scroll = scroll;
+        }
+    }
+
+    pub fn set_label(&mut self, id: u64, label: String) {
+        if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
+            e.label = label;
+        }
+    }
+
+    /// The steps behind the current one, nearest first, with their indexes.
+    pub fn back_list(&self) -> Vec<(usize, &Entry)> {
+        self.entries.iter().enumerate().take(self.index).rev().collect()
+    }
+
+    /// The steps ahead of the current one, nearest first, with their indexes.
+    pub fn forward_list(&self) -> Vec<(usize, &Entry)> {
+        self.entries.iter().enumerate().skip(self.index + 1).collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn h(steps: &[&str]) -> History {
+        let mut h = History::default();
+        for s in steps {
+            h.visit(PathBuf::from(s), None, s.to_string());
+        }
+        h
+    }
+
+    fn labels(list: Vec<(usize, &Entry)>) -> Vec<String> {
+        list.into_iter().map(|(_, e)| e.label.clone()).collect()
+    }
+
+    #[test]
+    fn empty_history_goes_nowhere() {
+        let mut h = History::default();
+        assert!(h.current().is_none());
+        assert!(!h.can_go_back() && !h.can_go_forward());
+        assert!(h.back().is_none() && h.forward().is_none());
+        assert!(h.back_list().is_empty() && h.forward_list().is_empty());
+    }
+
+    #[test]
+    fn back_and_forward() {
+        let mut h = h(&["a", "b", "c"]);
+        assert!(h.can_go_back() && !h.can_go_forward());
+        assert_eq!(h.back().unwrap().label, "b");
+        assert_eq!(h.back().unwrap().label, "a");
+        assert!(h.back().is_none());
+        assert!(!h.can_go_back() && h.can_go_forward());
+        assert_eq!(h.forward().unwrap().label, "b");
+        assert_eq!(labels(h.back_list()), ["a"]);
+        assert_eq!(labels(h.forward_list()), ["c"]);
+    }
+
+    #[test]
+    fn lists_are_nearest_first() {
+        let mut h = h(&["a", "b", "c", "d", "e"]);
+        h.go_to(2);
+        assert_eq!(labels(h.back_list()), ["b", "a"]);
+        assert_eq!(labels(h.forward_list()), ["d", "e"]);
+        assert_eq!(h.back_list()[0].0, 1);
+        assert_eq!(h.forward_list()[1].0, 4);
+    }
+
+    #[test]
+    fn visiting_drops_forward_steps() {
+        let mut h = h(&["a", "b", "c"]);
+        h.back();
+        h.back();
+        h.visit(PathBuf::from("x"), None, "x".into());
+        assert_eq!(labels(h.back_list()), ["a"]);
+        assert!(h.forward_list().is_empty());
+        assert_eq!(h.current().unwrap().label, "x");
+    }
+
+    #[test]
+    fn go_to_current_or_missing_is_none() {
+        let mut h = h(&["a", "b"]);
+        assert!(h.go_to(1).is_none());
+        assert!(h.go_to(7).is_none());
+        assert_eq!(h.go_to(0).unwrap().label, "a");
+    }
+
+    #[test]
+    fn scroll_is_kept_per_step_even_when_reported_late() {
+        let mut h = h(&["a"]);
+        let a = h.current().unwrap().id;
+        let b = h.visit(PathBuf::from("b"), None, "b".into());
+        // A report for `a` that arrives after the move to `b`.
+        h.set_scroll(a, 1200.0);
+        h.set_scroll(b, 40.0);
+        assert_eq!(h.current().unwrap().scroll, 40.0);
+        assert_eq!(h.back().unwrap().scroll, 1200.0);
+    }
+
+    #[test]
+    fn history_is_bounded() {
+        let mut h = History::default();
+        for i in 0..(LIMIT + 50) {
+            h.visit(PathBuf::from(i.to_string()), None, i.to_string());
+        }
+        assert_eq!(h.back_list().len(), LIMIT - 1);
+        assert_eq!(h.current().unwrap().label, (LIMIT + 49).to_string());
+    }
+}

@@ -21,6 +21,61 @@ window.MathJax = {
   let generation = 0;
   let toastTimer = null;
 
+  // History. Each step has an id from Rust ("nav"); the page reports where
+  // it is scrolled under that id, so back and forward can return there.
+  // currentNav is null between leaving one step and Rust naming the next.
+  let currentNav = null;
+  let scrollTimer = null;
+  let historyState = { back: [], forward: [] };
+
+  function reportScroll() {
+    clearTimeout(scrollTimer);
+    scrollTimer = null;
+    if (currentNav !== null) send({ cmd: 'scroll', nav: currentNav, y: window.scrollY });
+  }
+
+  function onScroll() {
+    clearTimeout(scrollTimer);
+    scrollTimer = setTimeout(reportScroll, 150);
+  }
+
+  // Before any navigation: make sure the step being left has its final
+  // position.
+  function flushScroll() {
+    if (scrollTimer !== null) reportScroll();
+  }
+
+  function setNav(nav) {
+    currentNav = nav;
+    reportScroll();
+  }
+
+  // Back or forward within the same document: just move the view.
+  function restore(nav, y) {
+    flushScroll();
+    currentNav = nav;
+    window.scrollTo(0, y);
+    reportScroll();
+  }
+
+  function setHistory(state) {
+    historyState = state;
+    document.getElementById('nav-back').setAttribute('aria-disabled', state.back.length ? 'false' : 'true');
+    document.getElementById('nav-forward').setAttribute('aria-disabled', state.forward.length ? 'false' : 'true');
+  }
+
+  function goBack() {
+    if (!historyState.back.length) return;
+    flushScroll();
+    send({ cmd: 'back' });
+  }
+
+  function goForward() {
+    if (!historyState.forward.length) return;
+    flushScroll();
+    send({ cmd: 'forward' });
+  }
+
   function mathJaxReady() {
     return new Promise((resolve) => {
       const wait = () => {
@@ -68,7 +123,9 @@ window.MathJax = {
   async function setContent(payload) {
     const gen = ++generation;
     const content = document.getElementById('content');
-    const scroll = payload.keepScroll ? window.scrollY : 0;
+    flushScroll();
+    currentNav = payload.nav ?? null;
+    const scroll = payload.keepScroll ? window.scrollY : (payload.scrollTo ?? 0);
     content.innerHTML = payload.html;
     document.getElementById('doc-name').textContent = payload.name || '';
     document.getElementById('doc-name').dataset.path = payload.path || '';
@@ -81,8 +138,12 @@ window.MathJax = {
     window.scrollTo(0, scroll);
     if (payload.anchor) {
       const target = document.getElementById(payload.anchor);
-      if (target) target.scrollIntoView();
+      if (target) {
+        target.scrollIntoView();
+        send({ cmd: 'label', nav: payload.nav, heading: target.textContent });
+      }
     }
+    reportScroll();
     // Wait for images so a PDF export taken now is complete.
     await Promise.all(Array.from(content.querySelectorAll('img')).map((img) =>
       img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })));
@@ -134,6 +195,41 @@ window.MathJax = {
     }, 600);
   }
 
+  // Right-click menus of the back and forward buttons: the steps they lead
+  // through, nearest first.
+  function hideHistoryMenu() {
+    document.getElementById('history-menu').hidden = true;
+  }
+
+  function showHistoryMenu(event, steps) {
+    event.preventDefault();
+    if (!steps.length) return;
+    hideNameMenu();
+    const menu = document.getElementById('history-menu');
+    menu.replaceChildren(...steps.map((step) => {
+      const item = document.createElement('button');
+      item.type = 'button';
+      item.setAttribute('role', 'menuitem');
+      item.dataset.index = step.index;
+      item.textContent = step.label;
+      return item;
+    }));
+    menu.hidden = false;
+    const x = Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4);
+    const y = Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4);
+    menu.style.left = Math.max(4, x) + 'px';
+    menu.style.top = Math.max(4, y) + 'px';
+    menu.querySelector('button').focus();
+  }
+
+  function onHistoryMenuClick(event) {
+    const item = event.target.closest('button[data-index]');
+    if (!item) return;
+    hideHistoryMenu();
+    flushScroll();
+    send({ cmd: 'go_to', index: Number(item.dataset.index) });
+  }
+
   // Right-click menu of the file name in the toolbar.
   function hideNameMenu() {
     const menu = document.getElementById('name-menu');
@@ -144,6 +240,7 @@ window.MathJax = {
     if (!document.getElementById('doc-name').dataset.path) return;
     event.preventDefault();
     hidePathTip();
+    hideHistoryMenu();
     const menu = document.getElementById('name-menu');
     menu.hidden = false;
     // Keep the menu inside the window.
@@ -176,11 +273,18 @@ window.MathJax = {
     const href = a.getAttribute('href');
     if (href.startsWith('#')) {
       event.preventDefault();
-      const target = document.getElementById(decodeURIComponent(href.slice(1)));
-      if (target) target.scrollIntoView({ behavior: 'smooth' });
+      const anchor = decodeURIComponent(href.slice(1));
+      const target = document.getElementById(anchor);
+      if (!target) return;
+      // A new history step: record where this one was left, then jump.
+      flushScroll();
+      currentNav = null;
+      send({ cmd: 'anchor', anchor, heading: target.textContent });
+      target.scrollIntoView();
       return;
     }
     event.preventDefault();
+    flushScroll();
     send({ cmd: 'link', href: a.href });
   }
 
@@ -223,6 +327,32 @@ window.MathJax = {
     }
     event.preventDefault();
     target.scrollBy({ left: dx, top: dy, behavior: 'instant' });
+  }
+
+  // Alt+Left / Alt+Right (and ⌘[ / ⌘] on macOS) go back and forward.
+  function onHistoryKey(event) {
+    const mac = document.body.dataset.platform === 'macos';
+    let dir = 0;
+    if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
+      if (event.key === 'ArrowLeft') dir = -1;
+      if (event.key === 'ArrowRight') dir = 1;
+    } else if (mac && event.metaKey && !event.altKey && !event.ctrlKey) {
+      if (event.key === '[') dir = -1;
+      if (event.key === ']') dir = 1;
+    }
+    if (!dir) return;
+    event.preventDefault();
+    if (dir < 0) goBack(); else goForward();
+  }
+
+  // The mouse's back and forward side buttons. Handled here so the web
+  // view does not run its own page history instead.
+  function onMouseButton(event) {
+    if (event.button !== 3 && event.button !== 4) return;
+    event.preventDefault();
+    if (event.type === 'mouseup') {
+      if (event.button === 3) goBack(); else goForward();
+    }
   }
 
   function onKey(event) {
@@ -276,17 +406,30 @@ window.MathJax = {
     document.getElementById('opt-pandoc').addEventListener('change', flavorChanged);
     document.getElementById('content').addEventListener('click', onLinkClick);
     document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onHistoryKey);
+    document.addEventListener('mousedown', onMouseButton);
+    document.addEventListener('mouseup', onMouseButton);
+    document.addEventListener('auxclick', (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
+    const back = document.getElementById('nav-back');
+    const forward = document.getElementById('nav-forward');
+    back.addEventListener('click', goBack);
+    forward.addEventListener('click', goForward);
+    back.addEventListener('contextmenu', (e) => showHistoryMenu(e, historyState.back));
+    forward.addEventListener('contextmenu', (e) => showHistoryMenu(e, historyState.forward));
+    document.getElementById('history-menu').addEventListener('click', onHistoryMenuClick);
+    window.addEventListener('scroll', onScroll, { passive: true });
     document.getElementById('doc-name').addEventListener('contextmenu', showNameMenu);
     document.getElementById('doc-name').addEventListener('mouseenter', schedulePathTip);
     document.getElementById('doc-name').addEventListener('mouseleave', hidePathTip);
     document.getElementById('doc-name').addEventListener('mousedown', hidePathTip);
     document.getElementById('name-menu').addEventListener('click', onNameMenuClick);
+    const hideMenus = () => { hideNameMenu(); hideHistoryMenu(); };
     document.addEventListener('mousedown', (e) => {
-      if (!e.target.closest('#name-menu')) hideNameMenu();
+      if (!e.target.closest('.context-menu')) hideMenus();
     });
-    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideNameMenu(); });
-    window.addEventListener('blur', hideNameMenu);
-    window.addEventListener('scroll', hideNameMenu, { passive: true });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideMenus(); });
+    window.addEventListener('blur', hideMenus);
+    window.addEventListener('scroll', hideMenus, { passive: true });
     if (document.body.dataset.platform === 'linux') {
       window.addEventListener('wheel', onWheel, { passive: false });
     }
@@ -297,5 +440,5 @@ window.MathJax = {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
 
-  window.doqup = { setContent, setFlavor, setTheme, toast };
+  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, toast };
 })();

@@ -16,6 +16,8 @@ A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and m
 - **Printing** through the system print dialog, with a print stylesheet.
 - **PDF export** to a file, from the window or the command line.
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
+- **Back and forward** buttons through the documents and `#sections` visited, returning
+  to where each was scrolled; right-click either one for its list of steps.
 - Live reload when the file changes on disk, links between Markdown files, relative
   images, drag and drop, and zoom.
 
@@ -42,6 +44,7 @@ Open [`examples/sample.md`](examples/sample.md) for a tour of every feature.
 
 | Action                      | Shortcut (⌘ on macOS)  |
 |-----------------------------|------------------------|
+| Back / forward              | Alt+← / Alt+→ (⌘[ / ⌘] on macOS), mouse side buttons |
 | Open                        | Ctrl+O                 |
 | Reload                      | Ctrl+R                 |
 | Print                       | Ctrl+P                 |
@@ -81,6 +84,7 @@ cargo build --release
 | Pandoc syntax comrak lacks (metadata, divs, spans, figures, captions) | `src/pandoc.rs` |
 | Window, menu, IPC, live reload, command line | `src/main.rs`, `src/menu.rs` |
 | Settings kept between launches | `src/settings.rs` |
+| Back and forward history | `src/history.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |

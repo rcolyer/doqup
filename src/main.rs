@@ -2,6 +2,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod dialogs;
+mod history;
 mod menu;
 mod pandoc;
 mod pdf;
@@ -21,6 +22,7 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Theme, Window, WindowBuilder};
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
+use crate::history::History;
 use crate::menu::AppMenu;
 use crate::render::Flavor;
 use crate::settings::{Settings, WindowState};
@@ -99,8 +101,44 @@ enum Ipc {
     ZoomIn,
     ZoomOut,
     ZoomReset,
-    Flavor { gfm: bool, pandoc: bool },
-    Link { href: String },
+    Flavor {
+        gfm: bool,
+        pandoc: bool,
+    },
+    Link {
+        href: String,
+    },
+    /// A jump to a `#target` in the page; `heading` is its text.
+    Anchor {
+        anchor: String,
+        heading: String,
+    },
+    /// The heading text of the `#target` a step went to, once shown.
+    Label {
+        nav: u64,
+        heading: String,
+    },
+    /// Where history step `nav` is scrolled to.
+    Scroll {
+        nav: u64,
+        y: f64,
+    },
+    Back,
+    Forward,
+    GoTo {
+        index: usize,
+    },
+}
+
+/// Where the view goes when content is shown.
+#[derive(Debug, Clone)]
+enum View {
+    /// Stay where it is (live reload, toggles).
+    Keep,
+    /// The top, or a `#target`.
+    Target(Option<String>),
+    /// A scroll position (back and forward).
+    Scroll(f64),
 }
 
 struct App {
@@ -119,6 +157,10 @@ struct App {
     /// Export waiting for rendering to finish.
     pending_export: Option<PathBuf>,
     exporting: bool,
+    /// Back and forward.
+    history: History,
+    /// Where to put the view once the page is ready.
+    pending_view: Option<View>,
     /// Command line `--pdf`: quit once the export is done.
     batch: bool,
     zoom: f64,
@@ -128,6 +170,23 @@ struct App {
     settings: Settings,
     /// The window's last size when not maximized, to restore it unmaximized.
     restored_size: LogicalSize<f64>,
+}
+
+/// A document's name as the history menus show it.
+fn file_label(path: &Path) -> String {
+    path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
+}
+
+/// A heading's text for the history menus, or the `#target` if it has none.
+fn heading_label(heading: &str, anchor: &str) -> String {
+    let text = heading.split_whitespace().collect::<Vec<_>>().join(" ");
+    if text.is_empty() {
+        format!("#{anchor}")
+    } else if text.chars().count() > 60 {
+        format!("{}…", text.chars().take(59).collect::<String>())
+    } else {
+        text
+    }
 }
 
 fn is_markdown(path: &Path) -> bool {
@@ -163,25 +222,42 @@ impl App {
         self.js(&format!("doqup.toast({}, {})", serde_json::to_string(text).unwrap(), error));
     }
 
-    /// Opens `path`, moving the page to the document's folder so relative
-    /// links and images resolve. `anchor` is a heading to scroll to.
-    fn load(&mut self, path: PathBuf, anchor: Option<String>) {
+    /// Opens `path` as a new history step.
+    fn visit(&mut self, path: PathBuf, anchor: Option<String>) {
         let path = std::path::absolute(&path).unwrap_or(path);
-        let dir = path.parent().map(Path::to_path_buf).unwrap_or_default();
+        let name = file_label(&path);
+        let label = match &anchor {
+            Some(a) => format!("{name} › #{a}"),
+            None => name,
+        };
+        self.history.visit(path, anchor.clone(), label);
+        self.show_current(View::Target(anchor));
+    }
+
+    /// Shows the current history step, moving the page to the document's
+    /// folder if need be so relative links and images resolve.
+    fn show_current(&mut self, view: View) {
+        let Some(entry) = self.history.current().cloned() else { return };
+        let dir = entry.path.parent().map(Path::to_path_buf).unwrap_or_default();
         let url = serve::dir_url(&dir);
         let same_page = self.webview.url().map(|u| u.split('#').next() == Some(url.as_str())).unwrap_or(false);
-        self.doc = Some(path.clone());
-        *self.watched.lock().unwrap() = Some(path);
+        let same_doc = self.doc.as_ref() == Some(&entry.path);
+        self.doc = Some(entry.path.clone());
+        *self.watched.lock().unwrap() = Some(entry.path);
         self.set_title();
         if same_page && self.ready {
-            self.push(false, anchor);
+            match view {
+                // Same document: move the view, no need to render again.
+                View::Scroll(y) if same_doc => {
+                    self.js(&format!("doqup.restore({}, {y})", entry.id));
+                    self.sync_history();
+                }
+                view => self.push(view),
+            }
         } else {
             self.ready = false;
             self.rendered = false;
-            let url = match anchor {
-                Some(a) => format!("{url}#{a}"),
-                None => url,
-            };
+            self.pending_view = Some(view);
             if let Err(e) = self.webview.load_url(&url) {
                 eprintln!("doqup: cannot load page: {e}");
             }
@@ -189,7 +265,7 @@ impl App {
     }
 
     /// Renders the current document and hands it to the page.
-    fn push(&mut self, keep_scroll: bool, anchor: Option<String>) {
+    fn push(&mut self, view: View) {
         if !self.ready {
             return;
         }
@@ -206,16 +282,45 @@ impl App {
                 pandoc::escape_html(&e.to_string())
             ),
         };
+        let (keep, anchor, scroll) = match view {
+            View::Keep => (true, None, None),
+            View::Target(a) => (false, a, None),
+            View::Scroll(y) => (false, None, Some(y)),
+        };
         let payload = serde_json::json!({
             "html": html,
             "name": path.file_name().map(|n| n.to_string_lossy().into_owned()),
             "path": path.display().to_string(),
             "flavor": self.flavor,
-            "keepScroll": keep_scroll,
+            "keepScroll": keep,
             "anchor": anchor,
+            "scrollTo": scroll,
+            "nav": self.history.current().map(|e| e.id),
         });
         self.rendered = false;
         self.js(&format!("doqup.setContent({payload})"));
+        self.sync_history();
+    }
+
+    /// Tells the page what back and forward can reach.
+    fn sync_history(&self) {
+        if !self.ready {
+            return;
+        }
+        let list = |l: Vec<(usize, &history::Entry)>| {
+            l.into_iter().map(|(i, e)| serde_json::json!({ "index": i, "label": e.label })).collect::<Vec<_>>()
+        };
+        let state = serde_json::json!({
+            "back": list(self.history.back_list()),
+            "forward": list(self.history.forward_list()),
+        });
+        self.js(&format!("doqup.setHistory({state})"));
+    }
+
+    fn go(&mut self, step: impl FnOnce(&mut History) -> Option<&history::Entry>) {
+        if let Some(scroll) = step(&mut self.history).map(|e| e.scroll) {
+            self.show_current(View::Scroll(scroll));
+        }
     }
 
     fn set_flavor(&mut self, flavor: Flavor) {
@@ -225,7 +330,7 @@ impl App {
         self.settings.gfm = flavor.gfm;
         self.settings.pandoc = flavor.pandoc;
         self.save_settings();
-        self.push(true, None);
+        self.push(View::Keep);
     }
 
     fn set_dark(&mut self, dark: bool) {
@@ -266,7 +371,7 @@ impl App {
     fn open_dialog(&mut self) {
         let dir = self.doc.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf);
         if let Some(path) = dialogs::open_markdown(&self.window, dir.as_deref()) {
-            self.load(path, None);
+            self.visit(path, None);
         }
     }
 
@@ -312,7 +417,7 @@ impl App {
             if path.is_dir() {
                 let _ = open::that_detached(&path);
             } else if is_markdown(&path) {
-                self.load(path, anchor);
+                self.visit(path, anchor);
             } else if path.exists() {
                 if let Err(e) = open::that_detached(&path) {
                     self.toast(&format!("Cannot open {}: {e}", path.display()), true);
@@ -341,7 +446,7 @@ impl App {
     fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
         match cmd {
             menu::OPEN => self.open_dialog(),
-            menu::RELOAD => self.push(true, None),
+            menu::RELOAD => self.push(View::Keep),
             menu::PRINT => {
                 if let Err(e) = self.webview.print() {
                     self.toast(&format!("Cannot print: {e}"), true);
@@ -373,8 +478,8 @@ impl App {
         match msg {
             Ipc::Ready => {
                 self.ready = true;
-                let anchor = self.webview.url().ok().and_then(|u| u.split_once('#').map(|(_, a)| a.to_string()));
-                self.push(false, anchor);
+                let view = self.pending_view.take().unwrap_or(View::Target(None));
+                self.push(view);
             }
             Ipc::Rendered => {
                 self.rendered = true;
@@ -384,6 +489,28 @@ impl App {
             }
             Ipc::Flavor { gfm, pandoc } => self.set_flavor(Flavor { gfm, pandoc }),
             Ipc::Link { href } => self.follow_link(&href),
+            Ipc::Anchor { anchor, heading } => {
+                if let Some(path) = self.doc.clone() {
+                    let label = format!("{} › {}", file_label(&path), heading_label(&heading, &anchor));
+                    let id = self.history.visit(path, Some(anchor), label);
+                    self.js(&format!("doqup.setNav({id})"));
+                    self.sync_history();
+                }
+            }
+            Ipc::Label { nav, heading } => {
+                if let Some(e) = self.history.current()
+                    && e.id == nav
+                    && let Some(anchor) = e.anchor.clone()
+                {
+                    let label = format!("{} › {}", file_label(&e.path), heading_label(&heading, &anchor));
+                    self.history.set_label(nav, label);
+                    self.sync_history();
+                }
+            }
+            Ipc::Scroll { nav, y } => self.history.set_scroll(nav, y),
+            Ipc::Back => self.go(History::back),
+            Ipc::Forward => self.go(History::forward),
+            Ipc::GoTo { index } => self.go(|h| h.go_to(index)),
             Ipc::Open => self.command(menu::OPEN, control_flow),
             Ipc::Reload => self.command(menu::RELOAD, control_flow),
             Ipc::Print => self.command(menu::PRINT, control_flow),
@@ -610,6 +737,8 @@ fn main() {
         dark,
         settings,
         restored_size: size,
+        history: History::default(),
+        pending_view: None,
     };
     if let Some(file) = cli.file {
         let file = std::path::absolute(&file).unwrap_or(file);
@@ -617,8 +746,11 @@ fn main() {
             eprintln!("doqup: cannot read {}", file.display());
             std::process::exit(1);
         }
+        // The page is already loading this document's folder.
+        app.history.visit(file.clone(), None, file_label(&file));
         app.doc = Some(file.clone());
         *app.watched.lock().unwrap() = Some(file);
+        app.pending_view = Some(View::Target(None));
         app.set_title();
     }
     if let Some(out) = cli.pdf {
@@ -638,14 +770,14 @@ fn main() {
             // macOS: a file opened from Finder ("Open With", double click).
             Event::Opened { urls } => {
                 if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {
-                    app.load(path, None);
+                    app.visit(path, None);
                 }
             }
             Event::UserEvent(UserEvent::Menu(e)) => app.command(e.id.0.as_str(), control_flow),
             Event::UserEvent(UserEvent::Ipc(msg)) => app.ipc(&msg, control_flow),
             Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
-            Event::UserEvent(UserEvent::FileChanged) => app.push(true, None),
-            Event::UserEvent(UserEvent::Dropped(path)) => app.load(path, None),
+            Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
+            Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
             _ => {}
         }

@@ -44,6 +44,10 @@ body {
   border: 1px solid var(--border); border-radius: 6px; padding: 3px 10px; cursor: pointer;
 }
 #toolbar button:hover { background: var(--subtle-bg); }
+#toolbar .nav-btn { padding: 3px 6px; line-height: 0; }
+#toolbar .nav-btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+#toolbar .nav-btn[aria-disabled="true"] { opacity: 0.35; cursor: default; }
+#toolbar .nav-btn[aria-disabled="true"]:hover { background: var(--bg); }
 #toolbar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; padding: 0 4px; }
 #toolbar .sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
 #doc-name { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
@@ -59,6 +63,8 @@ body {
   background: none; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer;
 }
 .context-menu button:hover, .context-menu button:focus { background: var(--subtle-bg); outline: none; }
+#history-menu { max-width: min(480px, calc(100vw - 8px)); max-height: calc(100vh - 16px); overflow-y: auto; }
+#history-menu button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #path-tip {
   position: fixed; z-index: 15; max-width: calc(100vw - 8px); padding: 4px 8px;
@@ -188,6 +194,8 @@ body {
   background: none; border: 0; border-radius: 4px; padding: 5px 10px; cursor: pointer;
 }
 .context-menu button:hover, .context-menu button:focus { background: var(--subtle-bg); outline: none; }
+#history-menu { max-width: min(480px, calc(100vw - 8px)); max-height: calc(100vh - 16px); overflow-y: auto; }
+#history-menu button { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 
 #toast { display: none !important; }
   html, body { background: #fff; color: #000; }
