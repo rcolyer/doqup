@@ -71,7 +71,7 @@ window.MathJax = {
     const scroll = payload.keepScroll ? window.scrollY : 0;
     content.innerHTML = payload.html;
     document.getElementById('doc-name').textContent = payload.name || '';
-    document.getElementById('doc-name').title = payload.path || '';
+    document.getElementById('doc-name').dataset.path = payload.path || '';
     setFlavor(payload.flavor);
     const heading = content.querySelector('#title-block-header .title, h1');
     document.title = (heading && heading.textContent.trim()) || payload.name || 'doqup';
@@ -87,6 +87,81 @@ window.MathJax = {
     await Promise.all(Array.from(content.querySelectorAll('img')).map((img) =>
       img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })));
     if (gen === generation) send({ cmd: 'rendered' });
+  }
+
+  // Copying to the clipboard. The async clipboard API needs a secure
+  // context, which a custom scheme may not count as; the textarea route
+  // works in every web view while handling a click.
+  async function copyText(text) {
+    try {
+      await navigator.clipboard.writeText(text);
+      return true;
+    } catch (_) {
+      const area = document.createElement('textarea');
+      area.value = text;
+      area.setAttribute('readonly', '');
+      area.style.cssText = 'position:fixed;top:0;left:0;opacity:0;';
+      document.body.appendChild(area);
+      area.select();
+      let ok = false;
+      try { ok = document.execCommand('copy'); } catch (_) { ok = false; }
+      area.remove();
+      return ok;
+    }
+  }
+
+  // Full path of the document on hovering its name. Drawn in the page rather
+  // than with a title attribute: a native tooltip, once shown, stays over
+  // the right-click menu.
+  let pathTipTimer = null;
+
+  function hidePathTip() {
+    clearTimeout(pathTipTimer);
+    document.getElementById('path-tip').hidden = true;
+  }
+
+  function schedulePathTip() {
+    const name = document.getElementById('doc-name');
+    if (!name.dataset.path || !document.getElementById('name-menu').hidden) return;
+    clearTimeout(pathTipTimer);
+    pathTipTimer = setTimeout(() => {
+      const tip = document.getElementById('path-tip');
+      tip.textContent = name.dataset.path;
+      tip.hidden = false;
+      const box = name.getBoundingClientRect();
+      tip.style.top = box.bottom + 6 + 'px';
+      tip.style.left = Math.max(4, Math.min(box.left, window.innerWidth - tip.offsetWidth - 4)) + 'px';
+    }, 600);
+  }
+
+  // Right-click menu of the file name in the toolbar.
+  function hideNameMenu() {
+    const menu = document.getElementById('name-menu');
+    menu.hidden = true;
+  }
+
+  function showNameMenu(event) {
+    const name = document.getElementById('doc-name').textContent;
+    if (!name) return;
+    event.preventDefault();
+    hidePathTip();
+    const menu = document.getElementById('name-menu');
+    menu.hidden = false;
+    // Keep the menu inside the window.
+    const x = Math.min(event.clientX, window.innerWidth - menu.offsetWidth - 4);
+    const y = Math.min(event.clientY, window.innerHeight - menu.offsetHeight - 4);
+    menu.style.left = Math.max(4, x) + 'px';
+    menu.style.top = Math.max(4, y) + 'px';
+    menu.querySelector('button').focus();
+  }
+
+  async function onNameMenuClick(event) {
+    const item = event.target.closest('button[data-copy]');
+    if (!item) return;
+    hideNameMenu();
+    const name = document.getElementById('doc-name').textContent;
+    if (await copyText(name)) toast('Copied ' + name);
+    else toast('Could not copy to the clipboard', true);
   }
 
   function toast(text, isError) {
@@ -192,6 +267,17 @@ window.MathJax = {
     document.getElementById('opt-pandoc').addEventListener('change', flavorChanged);
     document.getElementById('content').addEventListener('click', onLinkClick);
     document.addEventListener('keydown', onKey);
+    document.getElementById('doc-name').addEventListener('contextmenu', showNameMenu);
+    document.getElementById('doc-name').addEventListener('mouseenter', schedulePathTip);
+    document.getElementById('doc-name').addEventListener('mouseleave', hidePathTip);
+    document.getElementById('doc-name').addEventListener('mousedown', hidePathTip);
+    document.getElementById('name-menu').addEventListener('click', onNameMenuClick);
+    document.addEventListener('mousedown', (e) => {
+      if (!e.target.closest('#name-menu')) hideNameMenu();
+    });
+    document.addEventListener('keydown', (e) => { if (e.key === 'Escape') hideNameMenu(); });
+    window.addEventListener('blur', hideNameMenu);
+    window.addEventListener('scroll', hideNameMenu, { passive: true });
     if (document.body.dataset.platform === 'linux') {
       window.addEventListener('wheel', onWheel, { passive: false });
     }
