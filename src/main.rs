@@ -363,16 +363,24 @@ impl App {
     }
 }
 
-/// WebKitGTK animates every scroll with an ease-in-out curve that restarts on
-/// each wheel event: scrolling starts slowly, speeds up, and carries on after
-/// the wheel stops. Scroll exactly as asked instead. (The page script also
-/// takes over wheel scrolling on Linux; this covers the keyboard.)
+/// Linux web view settings.
+///
+/// * Smooth scrolling off: WebKitGTK animates every scroll with an
+///   ease-in-out curve that restarts on each event, so scrolling starts
+///   slowly, surges, and carries on after the input stops. (The page script
+///   also takes over wheel scrolling on Linux; this covers the keyboard.)
+/// * GPU compositing off: with it on, long documents lose their content
+///   while scrolling (tiles flicker out until little but borders is left),
+///   seen with WebKitGTK 2.52 on AMD graphics. A document page gains nothing
+///   from the GPU. This is what `WEBKIT_DISABLE_COMPOSITING_MODE=1` does, but
+///   kept to doqup's own view rather than inherited by programs it opens.
 #[cfg(target_os = "linux")]
-fn disable_smooth_scrolling(webview: &WebView) {
-    use webkit2gtk::{SettingsExt, WebViewExt};
+fn configure_webview(webview: &WebView) {
+    use webkit2gtk::{HardwareAccelerationPolicy, SettingsExt, WebViewExt};
     use wry::WebViewExtUnix;
     if let Some(settings) = WebViewExt::settings(&webview.webview()) {
         settings.set_enable_smooth_scrolling(false);
+        settings.set_hardware_acceleration_policy(HardwareAccelerationPolicy::Never);
     }
 }
 
@@ -458,7 +466,6 @@ fn main() {
     let nav_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
     let builder = WebViewBuilder::new()
-        .with_url(&start_url)
         .with_custom_protocol(serve::SCHEME.into(), move |_id, req| serve::respond(&req, &syntax_css))
         .with_ipc_handler(move |req| {
             let _ = ipc_proxy.send_event(UserEvent::Ipc(req.into_body()));
@@ -493,7 +500,10 @@ fn main() {
     let webview = builder.build(&window);
     let webview = webview.expect("cannot create web view");
     #[cfg(target_os = "linux")]
-    disable_smooth_scrolling(&webview);
+    configure_webview(&webview);
+    // Load only now: some settings (compositing) break input if they change
+    // after a page has started loading.
+    webview.load_url(&start_url).expect("cannot load page");
 
     let watched = Arc::new(Mutex::new(None));
     spawn_watcher(watched.clone(), proxy.clone());
