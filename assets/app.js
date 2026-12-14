@@ -141,8 +141,7 @@ window.MathJax = {
   }
 
   function showNameMenu(event) {
-    const name = document.getElementById('doc-name').textContent;
-    if (!name) return;
+    if (!document.getElementById('doc-name').dataset.path) return;
     event.preventDefault();
     hidePathTip();
     const menu = document.getElementById('name-menu');
@@ -156,11 +155,10 @@ window.MathJax = {
   }
 
   async function onNameMenuClick(event) {
-    const item = event.target.closest('button[data-copy]');
-    if (!item) return;
+    if (!event.target.closest('button[data-copy]')) return;
     hideNameMenu();
-    const name = document.getElementById('doc-name').textContent;
-    if (await copyText(name)) toast('Copied ' + name);
+    const path = document.getElementById('doc-name').dataset.path;
+    if (await copyText(path)) toast('Copied ' + path);
     else toast('Could not copy to the clipboard', true);
   }
 
