@@ -18,13 +18,17 @@ A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and m
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.
+- **Edit md** opens the document in your editor; doqup shows your changes each time you
+  save. The first time, it offers the editors it finds (GVim, Vim in your terminal, VS
+  Code, Sublime Text, Typora, Notepad++, …) or takes a command line of your own, with `%s`
+  for the document's path. Change it later in Edit → Preferences.
 - Live reload when the file changes on disk, links between Markdown files, relative
   images, drag and drop, and zoom.
 
 The dialect toggles are in the toolbar and in the **View** menu.
 
 doqup remembers the window size (and whether it was maximized), the GitHub Flavored
-and Pandoc toggles, and Dark Mode once you have set it, in `settings.json` in
+and Pandoc toggles, Dark Mode once you have set it, and your editor, in `settings.json` in
 `~/.config/doqup` on Linux, `~/Library/Application Support/doqup` on macOS, or
 `%APPDATA%\doqup` on Windows. Delete the file to go back to the defaults.
 
@@ -47,6 +51,8 @@ Open [`examples/sample.md`](examples/sample.md) for a tour of every feature.
 | Back / forward              | Alt+← / Alt+→ (⌘[ / ⌘] on macOS), mouse side buttons |
 | Open                        | Ctrl+O                 |
 | Reload                      | Ctrl+R                 |
+| Edit md                     | Ctrl+E                 |
+| Preferences                 | Ctrl+,                 |
 | Print                       | Ctrl+P                 |
 | Export PDF                  | Ctrl+Shift+E           |
 | Toggle GitHub Flavored      | Ctrl+Shift+G           |
@@ -84,6 +90,7 @@ cargo build --release
 | Pandoc syntax comrak lacks (metadata, divs, spans, figures, captions) | `src/pandoc.rs` |
 | Window, menu, IPC, live reload, command line | `src/main.rs`, `src/menu.rs` |
 | Settings kept between launches | `src/settings.rs` |
+| Finding and running editors | `src/editor.rs` |
 | Back and forward history | `src/history.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |

@@ -15,6 +15,7 @@
   <button type="button" id="nav-forward" class="nav-btn" aria-label="Forward" aria-disabled="true"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m6 3 5 5-5 5"/></svg></button>
   <button type="button" data-cmd="open" title="Open a Markdown file ({{MOD}}+O)">Open…</button>
   <button type="button" data-cmd="reload" title="Reload from disk ({{MOD}}+R)">Reload</button>
+  <button type="button" data-cmd="edit" title="Open the Markdown file in your editor ({{MOD}}+E)">Edit md</button>
   <span class="sep"></span>
   <label title="GitHub Flavored Markdown: tables, task lists, strikethrough, autolinks, alerts, emoji">
     <input type="checkbox" id="opt-gfm"{{GFM}}> GitHub Flavored
@@ -32,6 +33,33 @@
 <div id="history-menu" class="context-menu" role="menu" hidden></div>
 <div id="name-menu" class="context-menu" role="menu" hidden>
   <button type="button" role="menuitem" data-copy="path">Copy Full Path</button>
+</div>
+<div id="editor-dialog" class="modal" hidden>
+  <form class="modal-box" role="dialog" aria-modal="true" aria-labelledby="editor-title">
+    <div class="modal-head">
+      <h2 id="editor-title">Choose an editor</h2>
+      <button type="button" class="modal-close" data-close aria-label="Close">×</button>
+    </div>
+    <h3 id="editor-section">Markdown editor</h3>
+    <p id="editor-intro"></p>
+    <div id="editor-found">
+      <label for="editor-choice">Editors found on this system</label>
+      <select id="editor-choice"></select>
+    </div>
+    <p id="editor-none" hidden>No common Markdown editors were found on this system. Enter the command for yours below.</p>
+    <label for="editor-command">Command line</label>
+    <input id="editor-command" type="text" spellcheck="false" autocomplete="off">
+    <p class="hint">
+      The command that opens the document. <code>%s</code> is replaced with the
+      document's full path; without <code>%s</code>, the path is added at the end.
+      Put quotes around a program or argument that contains spaces, for example
+      <code id="editor-example"></code>. The command is run directly, not through a shell.
+    </p>
+    <div class="modal-buttons">
+      <button type="button" data-close>Cancel</button>
+      <button type="submit" id="editor-ok" class="primary">OK</button>
+    </div>
+  </form>
 </div>
 <div id="toast" role="status" aria-live="polite"></div>
 </body>

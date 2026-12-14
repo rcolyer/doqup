@@ -196,6 +196,11 @@ window.MathJax = {
     }, 600);
   }
 
+  function hideMenus() {
+    hideNameMenu();
+    hideHistoryMenu();
+  }
+
   // Right-click menus of the back and forward buttons: the steps they lead
   // through, nearest first.
   function hideHistoryMenu() {
@@ -330,8 +335,108 @@ window.MathJax = {
     target.scrollBy({ left: dx, top: dy, behavior: 'instant' });
   }
 
+  // The editor chooser: on first use of Edit md, and as Preferences.
+  let editorFirst = false;
+
+  function editorExample() {
+    const platform = document.body.dataset.platform;
+    if (platform === 'windows') return '"C:\\Program Files\\Notepad++\\notepad++.exe" %s';
+    if (platform === 'macos') return 'open -a "Sublime Text" %s';
+    return 'xterm -e vim "+set spell" %s';
+  }
+
+  function showEditorDialog(state) {
+    hideMenus();
+    editorFirst = !!state.first;
+    const dialog = document.getElementById('editor-dialog');
+    const choice = document.getElementById('editor-choice');
+    const command = document.getElementById('editor-command');
+    document.getElementById('editor-title').textContent = editorFirst ? 'Choose an editor' : 'Preferences';
+    document.getElementById('editor-section').hidden = editorFirst;
+    document.getElementById('editor-intro').textContent = editorFirst
+      ? 'Edit md opens the document in the editor chosen here; doqup remembers it, and you can change it later in Edit → Preferences. doqup shows your changes each time you save.'
+      : 'Edit md opens the document with this command. doqup shows your changes each time you save.';
+    document.getElementById('editor-example').textContent = editorExample();
+
+    const found = state.suggestions || [];
+    choice.replaceChildren(...found.map((s) => {
+      const opt = document.createElement('option');
+      opt.value = s.command;
+      opt.textContent = s.label;
+      return opt;
+    }));
+    const custom = document.createElement('option');
+    custom.value = '';
+    custom.textContent = 'Custom command';
+    choice.append(custom);
+    document.getElementById('editor-found').hidden = found.length === 0;
+    document.getElementById('editor-none').hidden = found.length > 0;
+
+    const current = state.current || '';
+    if (current) {
+      const match = found.find((s) => s.command === current);
+      choice.value = match ? match.command : '';
+      command.value = current;
+    } else if (found.length) {
+      choice.value = found[0].command;
+      command.value = found[0].command;
+    } else {
+      choice.value = '';
+      command.value = '';
+    }
+    updateEditorOk();
+    dialog.hidden = false;
+    (found.length ? choice : command).focus();
+  }
+
+  function updateEditorOk() {
+    document.getElementById('editor-ok').disabled = !document.getElementById('editor-command').value.trim();
+  }
+
+  function closeEditorDialog() {
+    document.getElementById('editor-dialog').hidden = true;
+  }
+
+  function editorDialogOpen() {
+    return !document.getElementById('editor-dialog').hidden;
+  }
+
+  function initEditorDialog() {
+    const dialog = document.getElementById('editor-dialog');
+    const choice = document.getElementById('editor-choice');
+    const command = document.getElementById('editor-command');
+    choice.addEventListener('change', () => {
+      if (choice.value) command.value = choice.value;
+      else command.focus();
+      updateEditorOk();
+    });
+    command.addEventListener('input', () => {
+      // Typing your own command makes it a custom one.
+      const match = Array.from(choice.options).find((o) => o.value && o.value === command.value.trim());
+      choice.value = match ? match.value : '';
+      updateEditorOk();
+    });
+    dialog.querySelector('form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const value = command.value.trim();
+      if (!value) return;
+      closeEditorDialog();
+      send({ cmd: 'set_editor', command: value, launch: editorFirst });
+    });
+    dialog.querySelectorAll('[data-close]').forEach((b) => b.addEventListener('click', closeEditorDialog));
+    dialog.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        closeEditorDialog();
+      }
+    });
+    // A click on the dimmed backdrop does nothing: only OK, Cancel and ×.
+  }
+
   // Alt+Left / Alt+Right (and ⌘[ / ⌘] on macOS) go back and forward.
   function onHistoryKey(event) {
+    if (editorDialogOpen()) return;
     const mac = document.body.dataset.platform === 'macos';
     let dir = 0;
     if (event.altKey && !event.ctrlKey && !event.metaKey && !event.shiftKey) {
@@ -363,7 +468,7 @@ window.MathJax = {
     if (!event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
     const map = {
-      'o': 'open', 'r': 'reload', 'p': 'print', 'q': 'quit',
+      'o': 'open', 'r': 'reload', 'e': 'edit', ',': 'preferences', 'p': 'print', 'q': 'quit',
       '=': 'zoom_in', '+': 'zoom_in', '-': 'zoom_out', '0': 'zoom_reset',
     };
     if (event.shiftKey && (key === 'g' || key === 'd')) {
@@ -395,6 +500,7 @@ window.MathJax = {
 
   document.addEventListener('DOMContentLoaded', () => {
     trackToolbarHeight();
+    initEditorDialog();
     document.querySelectorAll('#toolbar button[data-cmd]').forEach((b) => {
       b.addEventListener('click', () => send({ cmd: b.dataset.cmd }));
     });
@@ -424,7 +530,6 @@ window.MathJax = {
     document.getElementById('doc-name').addEventListener('mouseleave', hidePathTip);
     document.getElementById('doc-name').addEventListener('mousedown', hidePathTip);
     document.getElementById('name-menu').addEventListener('click', onNameMenuClick);
-    const hideMenus = () => { hideNameMenu(); hideHistoryMenu(); };
     document.addEventListener('mousedown', (e) => {
       if (!e.target.closest('.context-menu')) hideMenus();
     });
@@ -452,5 +557,5 @@ window.MathJax = {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
 
-  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, toast };
+  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, showEditorDialog, toast };
 })();

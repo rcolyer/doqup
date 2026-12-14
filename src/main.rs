@@ -2,6 +2,7 @@
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
 mod dialogs;
+mod editor;
 mod history;
 mod menu;
 mod pandoc;
@@ -110,6 +111,14 @@ enum Ipc {
     Rendered,
     Open,
     Reload,
+    Edit,
+    Preferences,
+    /// The editor chosen in the editor dialog; `launch`: open the document
+    /// with it now.
+    SetEditor {
+        command: String,
+        launch: bool,
+    },
     Print,
     ExportPdf,
     Quit,
@@ -371,6 +380,26 @@ impl App {
         self.push(View::Keep);
     }
 
+    /// Opens the document in the chosen editor.
+    fn edit(&self) {
+        let (Some(path), Some(line)) = (&self.doc, &self.settings.editor) else { return };
+        match editor::launch(line, path) {
+            Ok(()) => self.toast(&format!("Opening {} in the editor", file_label(path)), false),
+            Err(e) => self.toast(&format!("Cannot open the editor: {e}. Choose another in Edit → Preferences."), true),
+        }
+    }
+
+    /// Shows the editor chooser: on first use of Edit md (`first`), whose OK
+    /// also opens the document, or as Preferences.
+    fn editor_dialog(&self, first: bool) {
+        let state = serde_json::json!({
+            "first": first,
+            "suggestions": editor::suggestions(),
+            "current": self.settings.editor,
+        });
+        self.js(&format!("doqup.showEditorDialog({state})"));
+    }
+
     fn show_window(&mut self) {
         if !self.shown {
             self.shown = true;
@@ -494,6 +523,16 @@ impl App {
         match cmd {
             menu::OPEN => self.open_dialog(),
             menu::RELOAD => self.push(View::Keep),
+            menu::EDIT => {
+                if self.doc.is_none() {
+                    self.toast("Open a Markdown file to edit first", false);
+                } else if self.settings.editor.is_some() {
+                    self.edit();
+                } else {
+                    self.editor_dialog(true);
+                }
+            }
+            menu::PREFERENCES => self.editor_dialog(false),
             menu::PRINT => {
                 if let Err(e) = self.webview.print() {
                     self.toast(&format!("Cannot print: {e}"), true);
@@ -561,6 +600,19 @@ impl App {
             Ipc::GoTo { index } => self.go(|h| h.go_to(index)),
             Ipc::Open => self.command(menu::OPEN, control_flow),
             Ipc::Reload => self.command(menu::RELOAD, control_flow),
+            Ipc::Edit => self.command(menu::EDIT, control_flow),
+            Ipc::Preferences => self.command(menu::PREFERENCES, control_flow),
+            Ipc::SetEditor { command, launch } => {
+                let command = command.trim().to_string();
+                if command.is_empty() {
+                    return;
+                }
+                self.settings.editor = Some(command);
+                self.save_settings();
+                if launch {
+                    self.edit();
+                }
+            }
             Ipc::Print => self.command(menu::PRINT, control_flow),
             Ipc::ExportPdf => self.command(menu::EXPORT_PDF, control_flow),
             Ipc::Quit => self.command(menu::QUIT, control_flow),

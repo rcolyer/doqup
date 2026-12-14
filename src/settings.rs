@@ -16,12 +16,14 @@ pub struct Settings {
     pub gfm: bool,
     pub pandoc: bool,
     pub window: Option<WindowState>,
+    /// The command line that opens a document for editing; `%s` is its path.
+    pub editor: Option<String>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
         let flavor = Flavor::default();
-        Settings { dark: None, gfm: flavor.gfm, pandoc: flavor.pandoc, window: None }
+        Settings { dark: None, gfm: flavor.gfm, pandoc: flavor.pandoc, window: None, editor: None }
     }
 }
 
@@ -89,6 +91,7 @@ mod tests {
             gfm: false,
             pandoc: true,
             window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true }),
+            editor: Some("gvim %s".into()),
         };
         s.save_to(&path).unwrap();
         assert_eq!(Settings::load_from(&path), s);

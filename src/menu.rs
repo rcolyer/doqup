@@ -8,6 +8,8 @@ use crate::render::Flavor;
 
 pub const OPEN: &str = "open";
 pub const RELOAD: &str = "reload";
+pub const EDIT: &str = "edit";
+pub const PREFERENCES: &str = "preferences";
 pub const PRINT: &str = "print";
 pub const EXPORT_PDF: &str = "export_pdf";
 pub const QUIT: &str = "quit";
@@ -51,6 +53,7 @@ impl AppMenu {
 
         let open = MenuItem::with_id(OPEN, "&Open…", true, accel("CmdOrCtrl+O"));
         let reload = MenuItem::with_id(RELOAD, "&Reload", true, accel("CmdOrCtrl+R"));
+        let edit_md = MenuItem::with_id(EDIT, "&Edit md", true, accel("CmdOrCtrl+E"));
         let print = MenuItem::with_id(PRINT, "&Print…", true, accel("CmdOrCtrl+P"));
         let export = MenuItem::with_id(EXPORT_PDF, "&Export PDF…", true, accel("CmdOrCtrl+Shift+E"));
         let sep = PredefinedMenuItem::separator;
@@ -76,14 +79,19 @@ impl AppMenu {
             menu.append(&app).unwrap();
         }
 
-        let file = Submenu::with_items("&File", true, &[&open, &reload, &sep(), &print, &export]).unwrap();
+        let file = Submenu::with_items("&File", true, &[&open, &reload, &edit_md, &sep(), &print, &export]).unwrap();
         #[cfg(not(target_os = "macos"))]
         file.append_items(&[&sep(), &MenuItem::with_id(QUIT, "&Quit", true, accel("CmdOrCtrl+Q"))]).unwrap();
 
         let edit = Submenu::with_items(
             "&Edit",
             true,
-            &[&PredefinedMenuItem::copy(None), &PredefinedMenuItem::select_all(None)],
+            &[
+                &PredefinedMenuItem::copy(None),
+                &PredefinedMenuItem::select_all(None),
+                &sep(),
+                &MenuItem::with_id(PREFERENCES, "Pr&eferences…", true, accel("CmdOrCtrl+Comma")),
+            ],
         )
         .unwrap();
 
