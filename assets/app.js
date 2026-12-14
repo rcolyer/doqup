@@ -133,6 +133,7 @@ window.MathJax = {
     setFlavor(payload.flavor);
     const heading = content.querySelector('#title-block-header .title, h1');
     document.title = (heading && heading.textContent.trim()) || payload.name || 'doqup';
+    markBlockSizes(content);
     window.scrollTo(0, scroll);
     await typesetMath(content, gen);
     if (gen !== generation) return;
@@ -149,6 +150,42 @@ window.MathJax = {
     await Promise.all(Array.from(content.querySelectorAll('img')).map((img) =>
       img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })));
     if (gen === generation) send({ cmd: 'rendered' });
+  }
+
+  // For printing: code blocks longer than this many lines may split
+  // between pages; shorter ones, and short quotes and alerts, move whole
+  // to the next page instead (see the print rules in style.css).
+  const LONG_BLOCK_LINES = 15;
+
+  function markBlockSizes(root) {
+    root.querySelectorAll('pre').forEach((pre) => {
+      const lines = pre.textContent.replace(/\n$/, '').split('\n').length;
+      pre.classList.toggle('long-block', lines > LONG_BLOCK_LINES);
+    });
+    root.querySelectorAll('blockquote, .markdown-alert').forEach((el) => {
+      el.classList.toggle('short-block', el.textContent.length < 1200);
+    });
+    // A heading followed by something that cannot split (an image, a short
+    // code block...) goes to the next page with it, not alone at the foot
+    // of this one: the two are wrapped in a block that does not split.
+    root.querySelectorAll('h1, h2, h3, h4, h5, h6').forEach((h) => {
+      const next = h.nextElementSibling;
+      if (!next || h.parentElement.classList.contains('keep-together') || !isWhole(next)) return;
+      const keep = document.createElement('div');
+      keep.className = 'keep-together';
+      h.before(keep);
+      keep.append(h, next);
+    });
+  }
+
+  function isWhole(el) {
+    if (el.matches('figure, pre:not(.long-block), .short-block, .math-display')) return true;
+    // A paragraph holding only an image (or a linked one) or display math.
+    if (el.matches('p') && !el.textContent.trim()) {
+      return !!el.querySelector('img, svg, [data-math-style="display"]');
+    }
+    return el.matches('p') && el.children.length === 1 && el.textContent.trim() === el.children[0].textContent.trim()
+      && el.children[0].matches('[data-math-style="display"]');
   }
 
   // Copying to the clipboard. The async clipboard API needs a secure
@@ -544,6 +581,7 @@ window.MathJax = {
     const content = document.getElementById('content');
     const prefilled = content.hasAttribute('data-doc');
     if (prefilled) {
+      markBlockSizes(content);
       const heading = content.querySelector('#title-block-header .title, h1');
       if (heading) document.title = heading.textContent.trim();
       const target = content.dataset.anchor && document.getElementById(content.dataset.anchor);

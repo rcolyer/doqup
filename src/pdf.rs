@@ -12,6 +12,44 @@ use wry::WebView;
 
 pub type Done = Box<dyn FnOnce(Result<(), String>)>;
 
+/// Page margins in millimetres: top, right, bottom, left. Given to the
+/// platform's print settings, because WebKit lays pages out inside those
+/// and ignores the stylesheet's `@page` margins; the stylesheet states the
+/// same values for engines that do use them.
+pub const MARGINS_MM: [f64; 4] = [18.0, 16.0, 18.0, 16.0];
+
+/// The page setup for printing and export on Linux: the locale's default
+/// paper with doqup's margins.
+#[cfg(target_os = "linux")]
+fn page_setup() -> gtk::PageSetup {
+    let setup = gtk::PageSetup::new();
+    setup.set_paper_size(&gtk::PaperSize::new(None));
+    let [top, right, bottom, left] = MARGINS_MM;
+    setup.set_top_margin(top, gtk::Unit::Mm);
+    setup.set_right_margin(right, gtk::Unit::Mm);
+    setup.set_bottom_margin(bottom, gtk::Unit::Mm);
+    setup.set_left_margin(left, gtk::Unit::Mm);
+    setup
+}
+
+/// Opens the print dialog, with doqup's margins.
+#[cfg(target_os = "linux")]
+pub fn print(webview: &WebView, window: &Window) -> Result<(), String> {
+    use tao::platform::unix::WindowExtUnix;
+    use webkit2gtk::PrintOperationExt;
+    use wry::WebViewExtUnix;
+
+    let op = webkit2gtk::PrintOperation::new(&webview.webview());
+    op.set_page_setup(&page_setup());
+    op.run_dialog(Some(window.gtk_window()));
+    Ok(())
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn print(webview: &WebView, _window: &Window) -> Result<(), String> {
+    webview.print().map_err(|e| e.to_string())
+}
+
 #[cfg(target_os = "linux")]
 pub fn export(webview: &WebView, _window: &Window, path: &Path, done: Done) {
     use std::cell::RefCell;
@@ -31,6 +69,7 @@ pub fn export(webview: &WebView, _window: &Window, path: &Path, done: Done) {
 
     let op = webkit2gtk::PrintOperation::new(&webview.webview());
     op.set_print_settings(&settings);
+    op.set_page_setup(&page_setup());
 
     let done = Rc::new(RefCell::new(Some(done)));
     let failed = Rc::new(RefCell::new(false));
@@ -79,6 +118,11 @@ pub fn export(webview: &WebView, _window: &Window, path: &Path, done: Done) {
         unsafe {
             s.SetShouldPrintHeaderAndFooter(false)?;
             s.SetShouldPrintBackgrounds(true)?;
+            let [top, right, bottom, left] = MARGINS_MM.map(|mm| mm / 25.4);
+            s.SetMarginTop(top)?;
+            s.SetMarginRight(right)?;
+            s.SetMarginBottom(bottom)?;
+            s.SetMarginLeft(left)?;
         }
         Ok(s)
     })()
@@ -166,6 +210,11 @@ mod mac {
         let info: Retained<NSPrintInfo> = NSPrintInfo::sharedPrintInfo().copy();
         unsafe {
             info.setJobDisposition(NSPrintSaveJob);
+            let [top, right, bottom, left] = super::MARGINS_MM.map(|mm| mm * 72.0 / 25.4);
+            info.setTopMargin(top);
+            info.setRightMargin(right);
+            info.setBottomMargin(bottom);
+            info.setLeftMargin(left);
             let dict = info.dictionary();
             let url_obj: &AnyObject = &url;
             dict.insert(NSPrintJobSavingURL, url_obj);

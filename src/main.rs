@@ -534,7 +534,7 @@ impl App {
             }
             menu::PREFERENCES => self.editor_dialog(false),
             menu::PRINT => {
-                if let Err(e) = self.webview.print() {
+                if let Err(e) = pdf::print(&self.webview, &self.window) {
                     self.toast(&format!("Cannot print: {e}"), true);
                 }
             }

@@ -222,16 +222,48 @@ body {
 .markdown-body .math-error, .markdown-body mjx-merror { color: var(--caution); }
 
 /* Print ------------------------------------------------------------------ */
+/* Same margins as pdf.rs gives the platform's print settings (MARGINS_MM). */
 @page { margin: 18mm 16mm; }
 @media print {
   #toolbar, #toast, .context-menu, #path-tip, .modal { display: none !important; }
   html, body { background: #fff; color: #000; }
-  .markdown-body { max-width: none; padding: 0; font-size: 11pt; }
+  .markdown-body { max-width: none; padding: 0; font-size: 11pt; orphans: 3; widows: 3; }
   .markdown-body a.anchor { display: none; }
-  .markdown-body pre { white-space: pre-wrap; break-inside: avoid; }
+
+  /* Code: a block moves whole to the next page rather than split, unless
+     it is long (app.js marks those), when it may split between lines,
+     keeping at least four on each page and its frame on both parts. */
+  .markdown-body pre {
+    white-space: pre-wrap; break-inside: avoid;
+    -webkit-box-decoration-break: clone; box-decoration-break: clone;
+  }
+  .markdown-body pre.long-block { break-inside: auto; orphans: 4; widows: 4; }
   .markdown-body pre code { white-space: pre-wrap; word-break: break-word; }
+
+  /* Images are never split: one taller than a page is scaled to fit. */
+  .markdown-body img, .markdown-body svg { break-inside: avoid; max-height: 200mm; }
+  .markdown-body img { width: auto; height: auto; object-fit: contain; }
+
   .markdown-body table { display: table; width: auto; }
-  .markdown-body tr, .markdown-body img, .markdown-body figure, .markdown-body .math-display { break-inside: avoid; }
-  .markdown-body :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
+  .markdown-body thead { display: table-header-group; }
+  .markdown-body tr, .markdown-body figure, .markdown-body .math-display,
+  .markdown-body blockquote.short-block, .markdown-body .markdown-alert.short-block { break-inside: avoid; }
+  /* Keep a heading with what follows. WebKit ignores break-after: avoid,
+     so each heading is made taller by room for a few lines below it, which
+     it gives back with a negative margin: a heading too near the foot of a
+     page cannot fit there whole, and moves to the next with its text. The
+     h1/h2 underline is drawn as a background, as a border would sit below
+     the extra room. */
+  .markdown-body .keep-together { break-inside: avoid; }
+  .markdown-body :is(h1, h2, h3, h4, h5, h6) {
+    --keep: 54pt;
+    break-after: avoid; break-inside: avoid;
+    padding-bottom: var(--keep); margin-bottom: calc(16px - var(--keep));
+  }
+  .markdown-body :is(h1, h2) {
+    padding-bottom: calc(.3em + var(--keep)); border-bottom: none;
+    background: linear-gradient(#d1d9e0, #d1d9e0) no-repeat;
+    background-size: 100% 1px; background-position: 0 calc(100% - var(--keep));
+  }
   * { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
 }
