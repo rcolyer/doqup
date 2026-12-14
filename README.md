@@ -99,4 +99,5 @@ those systems yet; CI (`.github/workflows/ci.yml`) builds and tests all three.
 
 ## License
 
-MIT. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.
+GPLv3. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.
+
