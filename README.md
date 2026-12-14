@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/doqup-logo.svg" alt="doqup" width="200"></p>
+
 # doqup
 
 A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and macOS.
@@ -82,6 +84,23 @@ cargo build --release
 ./target/release/doqup README.md
 ```
 
+On Windows the build gives the `.exe` doqup's icon when the Windows resource
+compiler is available, as it is with the MSVC tools.
+
+To add doqup to the application menu on Linux, with its icon:
+
+```sh
+install -Dm755 target/release/doqup ~/.local/bin/doqup
+install -Dm644 assets/doqup.desktop ~/.local/share/applications/doqup.desktop
+for s in 16 24 32 48 64 128 256 512; do
+  install -Dm644 assets/icons/doqup-$s.png ~/.local/share/icons/hicolor/${s}x$s/apps/doqup.png
+done
+install -Dm644 assets/icons/doqup.svg ~/.local/share/icons/hicolor/scalable/apps/doqup.svg
+```
+
+The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
+`scripts/make-icons.sh`.
+
 ## How it works
 
 | Part | Where |
@@ -95,6 +114,7 @@ cargo build --release
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |
+| Icons, and the About window on Linux | `src/icon.rs`, `src/about.rs` |
 | Page script, styles, MathJax | `assets/` |
 
 The document is rendered to HTML in Rust and shown in the platform's web view
@@ -117,5 +137,5 @@ those systems yet; CI (`.github/workflows/ci.yml`) builds and tests all three.
 
 ## License
 
-GPLv3. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.
+GPLv3 (`LICENSE.txt`); the About window shows the full text on Linux. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.
 

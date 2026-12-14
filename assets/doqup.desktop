@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=doqup
+GenericName=Markdown Viewer
+Comment=View Markdown with GitHub and Pandoc extensions, math and highlighted code
+Exec=doqup %f
+Icon=doqup
+Terminal=false
+Categories=Office;Viewer;
+MimeType=text/markdown;text/x-markdown;
+StartupWMClass=Doqup

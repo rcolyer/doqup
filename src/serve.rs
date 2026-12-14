@@ -66,8 +66,41 @@ pub struct PageDoc {
     pub scroll: Option<f64>,
 }
 
-const WELCOME: &str = "<div class=\"welcome\">\n  <h1>doqup</h1>\n  \
+const WELCOME: &str = "<div class=\"welcome\">\n  <h1>{{LOGO}}</h1>\n  \
     <p>Open a Markdown file with <kbd>{{MOD}}</kbd>+<kbd>O</kbd>, or drop one on this window.</p>\n</div>";
+
+const LOGO_SVG: &str = include_str!("../assets/doqup-logo.svg");
+
+/// The logo, inline so its wordmark can follow the theme: the artwork is
+/// drawn as it is, and over the wordmark's area (below y 625 of its 678x844
+/// viewBox) the dark ink takes the page's `--logo-ink` colour, which is
+/// light in dark mode.
+fn themed_logo() -> String {
+    let start = LOGO_SVG.find("<path").unwrap_or(0);
+    let end = LOGO_SVG.rfind("</svg>").unwrap_or(LOGO_SVG.len());
+    let body = strip_ids(&LOGO_SVG[start..end]);
+    format!(
+        "<svg class=\"logo\" xmlns=\"http://www.w3.org/2000/svg\" viewBox=\"0 0 678 844\" role=\"img\" aria-label=\"doqup\">\
+         <defs><clipPath id=\"doqup-logo-art\"><rect width=\"678\" height=\"625\"/></clipPath>\
+         <clipPath id=\"doqup-logo-word\"><rect y=\"625\" width=\"678\" height=\"219\"/></clipPath></defs>\
+         <g clip-path=\"url(#doqup-logo-art)\">{body}</g>\
+         <g class=\"logo-word\" clip-path=\"url(#doqup-logo-word)\">{body}</g></svg>"
+    )
+}
+
+/// Drops `id="…"` attributes: the logo's body is used twice in one page.
+fn strip_ids(svg: &str) -> String {
+    let mut out = String::with_capacity(svg.len());
+    let mut rest = svg;
+    while let Some(i) = rest.find(" id=\"").or_else(|| rest.find("\n     id=\"")) {
+        let attr = rest[i..].find("id=\"").unwrap() + i;
+        let Some(close) = rest[attr + 4..].find('"') else { break };
+        out.push_str(&rest[..i]);
+        rest = &rest[attr + 4 + close + 1..];
+    }
+    out.push_str(rest);
+    out
+}
 
 fn index_html(page: &Page) -> String {
     let modifier = if cfg!(target_os = "macos") { "⌘" } else { "Ctrl" };
@@ -99,7 +132,7 @@ fn index_html(page: &Page) -> String {
         "VIEW" => Some(view.clone()),
         "CONTENT" => Some(match doc {
             Some(d) => d.html.clone(),
-            None => WELCOME.replace("{{MOD}}", modifier),
+            None => WELCOME.replace("{{MOD}}", modifier).replace("{{LOGO}}", &themed_logo()),
         }),
         _ => None,
     })
@@ -290,6 +323,16 @@ mod tests {
         let out = fill("a {{X}} b {{Y}} {{X}}", |k| (k == "X").then(|| "{{Y}}".to_string()));
         assert_eq!(out, "a {{Y}} b {{Y}} {{Y}}");
         assert_eq!(fill("open {{ end", |_| Some("!".into())), "open {{ end");
+    }
+
+    #[test]
+    fn logo_is_inline_without_ids() {
+        let logo = themed_logo();
+        assert!(logo.starts_with("<svg class=\"logo\"") && logo.ends_with("</svg>"));
+        assert!(!logo.contains("<?xml"));
+        // Only the logo's own clip paths have ids: the body appears twice.
+        assert_eq!(logo.matches("id=\"").count(), 2);
+        assert_eq!(logo.matches("<path").count(), 2 * LOGO_SVG.matches("<path").count());
     }
 
     #[test]

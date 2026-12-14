@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.88"
 description = "A cross-platform Markdown viewer with GFM, Pandoc extensions, syntax highlighting, MathJax, printing and PDF export"
-license = "MIT"
+license = "GPL-3.0-only"
 readme = "README.md"
 
 [dependencies]
@@ -17,6 +17,7 @@ serde_json = "1"
 tao = "0.38"
 wry = "0.58"
 dirs = "7"
+png = "0.18"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
@@ -32,10 +33,13 @@ windows-core = "0.62"
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
-objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSDictionary"] }
-objc2-app-kit = { version = "0.3", features = ["NSPrintInfo", "NSPrintOperation", "NSView", "NSWindow", "NSResponder", "objc2-core-foundation"] }
+objc2-foundation = { version = "0.3", features = ["NSString", "NSURL", "NSDictionary", "NSData"] }
+objc2-app-kit = { version = "0.3", features = ["NSPrintInfo", "NSPrintOperation", "NSView", "NSWindow", "NSResponder", "NSApplication", "NSImage", "objc2-core-foundation"] }
 objc2-web-kit = { version = "0.3", features = ["WKWebView", "objc2-app-kit"] }
 
 [profile.release]
 lto = "thin"
 strip = true
+
+[build-dependencies]
+winresource = "0.1.34"

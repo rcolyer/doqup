@@ -1,9 +1,12 @@
 // Release builds on Windows are GUI apps: no console window.
 #![cfg_attr(all(not(debug_assertions), target_os = "windows"), windows_subsystem = "windows")]
 
+#[cfg(target_os = "linux")]
+mod about;
 mod dialogs;
 mod editor;
 mod history;
+mod icon;
 mod menu;
 mod pandoc;
 mod pdf;
@@ -536,6 +539,8 @@ impl App {
                 }
             }
             menu::PREFERENCES => self.editor_dialog(false),
+            #[cfg(target_os = "linux")]
+            menu::ABOUT => about::show(&self.window),
             menu::PRINT => {
                 if let Err(e) = pdf::print(&self.webview, &self.window) {
                     self.toast(&format!("Cannot print: {e}"), true);
@@ -736,6 +741,8 @@ fn main() {
     let size = saved_window.map(|w| LogicalSize::new(w.width, w.height)).unwrap_or(LogicalSize::new(980.0, 860.0));
 
     let event_loop = EventLoopBuilder::<UserEvent>::with_user_event().build();
+    #[cfg(target_os = "macos")]
+    icon::set_app_icon();
     let proxy = event_loop.create_proxy();
 
     let window = WindowBuilder::new()
@@ -743,6 +750,7 @@ fn main() {
         .with_inner_size(size)
         .with_min_inner_size(LogicalSize::new(settings::MIN_WIDTH, settings::MIN_HEIGHT))
         .with_maximized(!batch && saved_window.is_some_and(|w| w.maximized))
+        .with_window_icon(icon::window_icon())
         // Shown once the page is ready (App::show_window).
         .with_visible(false)
         .build(&event_loop)

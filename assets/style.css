@@ -7,6 +7,7 @@
   --link: #0969da;
   --mark: #fff8c5;
   --toolbar-bg: #f6f8fa;
+  --logo-ink: #1a3549;
   --note: #0969da; --tip: #1a7f37; --important: #8250df; --warning: #9a6700; --caution: #cf222e;
   color-scheme: light;
 }
@@ -16,6 +17,7 @@
     color-scheme: dark;
     --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --subtle-bg: #151b23;
     --border: #3d444d; --link: #4493f8; --mark: #bb800926; --toolbar-bg: #151b23;
+    --logo-ink: #e6edf3;
     --note: #4493f8; --tip: #3fb950; --important: #ab7df8; --warning: #d29922; --caution: #f85149;
   }
 }
@@ -124,8 +126,10 @@ body {
 
 /* Document --------------------------------------------------------------- */
 .markdown-body { max-width: 900px; margin: 0 auto; padding: 32px 40px 64px; word-wrap: break-word; }
-.welcome { text-align: center; color: var(--muted); margin-top: 18vh; }
-.welcome h1 { border: none; font-size: 3em; color: var(--fg); }
+.welcome { text-align: center; color: var(--muted); margin-top: 8vh; }
+.welcome h1 { border: none; margin: 0 0 12px; padding: 0; line-height: 0; }
+.welcome .logo { width: min(240px, 50vw); height: auto; color: var(--logo-ink); }
+.welcome .logo .logo-word path[fill="#1a3549"], .welcome .logo .logo-word path:not([fill]) { fill: currentColor; }
 
 .markdown-body > :first-child { margin-top: 0 !important; }
 .markdown-body p, .markdown-body blockquote, .markdown-body ul, .markdown-body ol, .markdown-body dl,

@@ -1,7 +1,9 @@
 //! The native menu bar.
 
+#[cfg(not(target_os = "linux"))]
+use muda::AboutMetadata;
 use muda::accelerator::Accelerator;
-use muda::{AboutMetadata, CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
+use muda::{CheckMenuItem, Menu, MenuItem, PredefinedMenuItem, Submenu};
 use tao::window::Window;
 
 use crate::render::Flavor;
@@ -10,6 +12,8 @@ pub const OPEN: &str = "open";
 pub const RELOAD: &str = "reload";
 pub const EDIT: &str = "edit";
 pub const PREFERENCES: &str = "preferences";
+#[cfg(target_os = "linux")]
+pub const ABOUT: &str = "about";
 pub const PRINT: &str = "print";
 pub const EXPORT_PDF: &str = "export_pdf";
 pub const QUIT: &str = "quit";
@@ -31,12 +35,39 @@ fn accel(s: &str) -> Option<Accelerator> {
     s.parse().ok()
 }
 
+/// The license, whose first line is the copyright notice.
+pub const LICENSE: &str = include_str!("../LICENSE.txt");
+
+pub fn copyright() -> &'static str {
+    LICENSE.lines().next().unwrap_or_default().trim()
+}
+
+/// The About item. On Linux doqup shows its own About window (see
+/// `about::show`), as muda's cannot be resized, which leaves the license
+/// text in a small box.
+#[cfg(target_os = "linux")]
+fn about() -> MenuItem {
+    MenuItem::with_id(ABOUT, "&About doqup", true, None)
+}
+
+#[cfg(not(target_os = "linux"))]
 fn about() -> PredefinedMenuItem {
+    // These About windows have room for a license notice only; macOS's
+    // shows no license at all, so there it goes with the copyright.
+    let notice = "GNU General Public License, version 3 (GPL-3.0). doqup comes with ABSOLUTELY NO WARRANTY; \
+                  you may redistribute it under the terms of the GPL-3.0.";
+    let copyright = if cfg!(target_os = "macos") {
+        format!("{}\nLicensed under the GNU GPL, version 3.", copyright())
+    } else {
+        copyright().to_string()
+    };
     let meta = AboutMetadata {
         name: Some("doqup".into()),
         version: Some(env!("CARGO_PKG_VERSION").into()),
         comments: Some(env!("CARGO_PKG_DESCRIPTION").into()),
-        license: Some(env!("CARGO_PKG_LICENSE").into()),
+        copyright: Some(copyright),
+        license: Some(notice.into()),
+        icon: crate::icon::about_logo(),
         ..Default::default()
     };
     PredefinedMenuItem::about(Some("About doqup"), Some(meta))
