@@ -4,6 +4,14 @@
 
 A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and macOS.
 
+| Light | Dark |
+|:-----:|:----:|
+| ![Rust code with syntax highlighting, in light mode](docs/screenshots/code-light.png) | ![The same code in dark mode](docs/screenshots/code-dark.png) |
+| ![A diagram and a captioned figure, in light mode](docs/screenshots/images-light.png) | ![The same pictures in dark mode](docs/screenshots/images-dark.png) |
+
+These show [`examples/code.md`](examples/code.md) and
+[`examples/images.md`](examples/images.md) on Linux.
+
 - **GitHub Flavored Markdown** (toggle, on by default): tables, task lists, strikethrough,
   autolinks, footnotes, alerts (`> [!NOTE]`), emoji shortcodes (`:tada:`), and math in
   `` $`…`$ `` and ```` ```math ```` blocks.
@@ -46,7 +54,9 @@ doqup [OPTIONS] [FILE]
     -V, --version    Show the version
 ```
 
-Open [`examples/sample.md`](examples/sample.md) for a tour of every feature.
+Open [`examples/sample.md`](examples/sample.md) for a tour of every feature, or
+[`examples/code.md`](examples/code.md) and [`examples/images.md`](examples/images.md),
+the documents in the screenshots above.
 
 | Action                      | Shortcut (⌘ on macOS)  |
 |-----------------------------|------------------------|
