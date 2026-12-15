@@ -167,3 +167,42 @@ impl AppMenu {
         }
     }
 }
+
+/// Gives the Linux menu bar dark colours, matching the toolbar, while doqup
+/// is in dark mode. The bar sits on the window's background, which dark mode
+/// paints dark, but a GTK theme without a dark variant (Greybird, say) still
+/// draws its labels dark, leaving them unreadable. Menus that drop down keep
+/// the theme's own look.
+#[cfg(target_os = "linux")]
+pub fn style_menu_bar(window: &Window, dark: bool) {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+
+    const CLASS: &str = "doqup-dark";
+    // Child combinators only: GTK parents each drop-down menu under its item
+    // in the bar, so a looser selector would recolour the menus too.
+    const CSS: &str = "\
+        window.doqup-dark menubar { background-color: #151b23; background-image: none; box-shadow: none; }\
+        window.doqup-dark menubar > menuitem > box > label { color: #e6edf3; }\
+        window.doqup-dark menubar > menuitem:hover { background-color: #3d444d; }\
+        window.doqup-dark menubar > menuitem:backdrop > box > label { color: #9198a1; }";
+
+    thread_local!(static INSTALLED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) });
+    if !INSTALLED.replace(true) {
+        let provider = gtk::CssProvider::new();
+        if provider.load_from_data(CSS.as_bytes()).is_ok()
+            && let Some(screen) = gtk::gdk::Screen::default()
+        {
+            gtk::StyleContext::add_provider_for_screen(&screen, &provider, gtk::STYLE_PROVIDER_PRIORITY_APPLICATION);
+        }
+    }
+    let style = window.gtk_window().style_context();
+    if dark {
+        style.add_class(CLASS);
+    } else {
+        style.remove_class(CLASS);
+    }
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn style_menu_bar(_window: &Window, _dark: bool) {}

@@ -418,6 +418,7 @@ impl App {
         self.menu.dark.set_checked(dark);
         self.window.set_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
         self.window.set_background_color(Some(background(dark)));
+        menu::style_menu_bar(&self.window, dark);
         let _ = self.webview.set_background_color(background(dark));
         self.js(&format!("doqup.setTheme({dark})"));
         self.settings.dark = Some(dark);
@@ -762,6 +763,7 @@ fn main() {
         window.set_theme(Some(if d { Theme::Dark } else { Theme::Light }));
     }
     window.set_background_color(Some(background(dark)));
+    menu::style_menu_bar(&window, dark);
     let dark = Arc::new(AtomicBool::new(dark));
 
     let app_menu = AppMenu::new(flavor, dark.load(Ordering::Relaxed));
