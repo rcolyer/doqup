@@ -2,7 +2,7 @@
 
 # doqup
 
-A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows and macOS.
+A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows, and macOS.
 
 | Light | Dark |
 |:-----:|:----:|
@@ -143,9 +143,9 @@ The Linux build is tested end to end: rendering, toggles, live reload, link
 navigation, the print dialog, and PDF export from both the window and `--pdf`.
 The Windows and macOS code type-checks and passes clippy for
 `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but has not been run on
-those systems yet; CI (`.github/workflows/ci.yml`) builds and tests all three.
+those systems yet; CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) builds and tests all three.
 
 ## License
 
-GPLv3 (`LICENSE.txt`); the About window shows the full text on Linux. Bundles MathJax (Apache-2.0); see `assets/THIRD-PARTY.md`.
+GPLv3 ([`LICENSE.txt`](LICENSE.txt)); the About window shows the full text on Linux. Bundles MathJax (Apache-2.0); see ([`assets/THIRD-PARTY.md`](assets/THIRD-PARTY.md)).
 
