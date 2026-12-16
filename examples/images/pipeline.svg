@@ -42,7 +42,7 @@
   <g transform="translate(420,55)">
     <rect width="160" height="120" rx="16" fill="url(#mint)" stroke="#1d7a4a" stroke-width="2.5"/>
     <text x="80" y="44" font-size="19" font-weight="700" fill="#0f4d2c" text-anchor="middle">Highlight</text>
-    <text x="80" y="70" font-size="13.5" fill="#0f4d2c" text-anchor="middle">syntect</text>
+    <text x="80" y="70" font-size="13.5" fill="#0f4d2c" text-anchor="middle">giallo</text>
     <text x="80" y="90" font-size="12" fill="#2a6b48" text-anchor="middle">in Rust, no JS</text>
   </g>
 
