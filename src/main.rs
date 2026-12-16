@@ -5,6 +5,7 @@
 mod about;
 mod dialogs;
 mod editor;
+mod highlight;
 mod history;
 mod icon;
 mod menu;
@@ -785,7 +786,7 @@ fn main() {
         None => format!("{}/", serve::ORIGIN),
     };
 
-    let syntax_css: Arc<[u8]> = render::syntax_css().into_bytes().into();
+    let syntax_css: Arc<[u8]> = highlight::css().into_bytes().into();
     let start_doc = cli.file.as_ref().map(|f| std::path::absolute(f).unwrap_or(f.clone()));
     let page = Arc::new(Mutex::new(PageState { flavor, doc: start_doc, ..Default::default() }));
     let serve_page = page.clone();

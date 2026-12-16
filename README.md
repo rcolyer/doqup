@@ -20,8 +20,10 @@ These show [`examples/code.md`](examples/code.md) and
   (`H~2~O`, `x^2^`), grid tables, attributes on headings, code, links and images
   (`{#id .class key=val}`), fenced divs (`::: {.warning}`), bracketed spans
   (`[text]{.smallcaps}`), implicit figures, table captions (`Table: …`) and smart punctuation.
-- **Syntax highlighting** of fenced code, done in Rust with
-  [syntect](https://github.com/trishume/syntect) (light theme, dark theme on dark screens).
+- **Syntax highlighting** for every language GitHub highlights (over 800), under every name
+  GitHub knows it by (`csharp`, `c#`, `js`, `golang`, `console`, …) and by file extension
+  (`cs`, `rs`, `h`). doqup uses GitHub's own grammars, from
+  [Linguist](https://github.com/github-linguist/linguist), in light and dark colours.
 - **MathJax** for `$inline$` and `$$display$$` TeX math, bundled so it works offline.
 - **Printing** through the system print dialog, with a print stylesheet.
 - **PDF export** to a file, from the window or the command line.
@@ -117,6 +119,7 @@ The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
 |------|-------|
 | Markdown → HTML (comrak, with the GFM and Pandoc option sets) | `src/render.rs` |
 | Pandoc syntax comrak lacks (metadata, divs, spans, figures, captions) | `src/pandoc.rs` |
+| Syntax highlighting (giallo, with GitHub's grammars) | `src/highlight.rs`, `vendor/giallo` |
 | Window, menu, IPC, live reload, command line | `src/main.rs`, `src/menu.rs` |
 | Settings kept between launches | `src/settings.rs` |
 | Finding and running editors | `src/editor.rs` |

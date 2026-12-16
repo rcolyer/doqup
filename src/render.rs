@@ -1,15 +1,12 @@
 //! Markdown to HTML. Pure functions: no window, no files.
 
 use std::fmt::Write as _;
-use std::sync::OnceLock;
 
 use comrak::options::Plugins;
-use comrak::plugins::syntect::{SyntectAdapter, SyntectAdapterBuilder};
 use comrak::{Options, markdown_to_html, markdown_to_html_with_plugins};
 use serde::{Deserialize, Serialize};
-use syntect::highlighting::ThemeSet;
-use syntect::html::{ClassStyle, css_for_theme_with_class_style};
 
+use crate::highlight::Highlighter;
 use crate::pandoc::{self, Meta};
 
 /// Which Markdown dialects are switched on. CommonMark, math and syntax
@@ -24,47 +21,6 @@ impl Default for Flavor {
     fn default() -> Self {
         Flavor { gfm: true, pandoc: true }
     }
-}
-
-const CLASS_PREFIX: &str = "hl-";
-const LIGHT_THEME: &str = "InspiredGitHub";
-const DARK_THEME: &str = "base16-ocean.dark";
-
-fn highlighter() -> &'static SyntectAdapter {
-    static ADAPTER: OnceLock<SyntectAdapter> = OnceLock::new();
-    ADAPTER.get_or_init(|| SyntectAdapterBuilder::new().css_with_class_prefix(CLASS_PREFIX).build())
-}
-
-/// Stylesheet for highlighted code: a light theme, and a dark one on dark screens.
-pub fn syntax_css() -> String {
-    let themes = ThemeSet::load_defaults();
-    let style = ClassStyle::SpacedPrefixed { prefix: CLASS_PREFIX };
-    let light = css_for_theme_with_class_style(&themes.themes[LIGHT_THEME], style).unwrap_or_default();
-    let dark = css_for_theme_with_class_style(&themes.themes[DARK_THEME], style).unwrap_or_default();
-    format!("{light}\n@media screen {{\n{}}}\n", scope_css(&dark, "html[data-theme=\"dark\"]"))
-}
-
-/// Prefixes every selector of a flat stylesheet (rules only, as syntect
-/// writes) with `scope`, dropping comments.
-fn scope_css(css: &str, scope: &str) -> String {
-    let mut plain = String::with_capacity(css.len());
-    let mut rest = css;
-    while let Some(start) = rest.find("/*") {
-        plain.push_str(&rest[..start]);
-        rest = rest[start..].find("*/").map_or("", |end| &rest[start + end + 2..]);
-    }
-    plain.push_str(rest);
-
-    let mut out = String::with_capacity(plain.len() * 2);
-    for rule in plain.split('}') {
-        let Some((selectors, body)) = rule.split_once('{') else { continue };
-        let scoped: Vec<String> =
-            selectors.split(',').map(str::trim).filter(|s| !s.is_empty()).map(|s| format!("{scope} {s}")).collect();
-        if !scoped.is_empty() {
-            let _ = writeln!(out, "{} {{{}}}", scoped.join(", "), body);
-        }
-    }
-    out
 }
 
 fn options(flavor: Flavor) -> Options<'static> {
@@ -135,7 +91,7 @@ pub fn render(src: &str, flavor: Flavor) -> String {
 
     let options = options(flavor);
     let mut plugins = Plugins::default();
-    plugins.render.codefence_syntax_highlighter = Some(highlighter());
+    plugins.render.codefence_syntax_highlighter = Some(Highlighter::get());
 
     let mut html = String::new();
     if flavor.pandoc && !meta.is_empty() {
@@ -200,7 +156,7 @@ mod tests {
     #[test]
     fn code_is_highlighted() {
         let html = render("```rust\nfn main() {}\n```\n", PLAIN);
-        assert!(html.contains("hl-storage"), "{html}");
+        assert!(html.contains("hl-l-"), "{html}");
     }
 
     #[test]
@@ -260,21 +216,5 @@ mod tests {
     fn front_matter_hidden_without_pandoc() {
         let html = render("---\ntitle: T\n---\n\nBody\n", GFM);
         assert_eq!(html, "<p>Body</p>\n");
-    }
-
-    #[test]
-    fn css_has_both_themes() {
-        let css = syntax_css();
-        assert!(css.contains(".hl-"));
-        assert!(css.contains("@media screen {\nhtml[data-theme=\"dark\"] .hl-"), "{css}");
-    }
-
-    #[test]
-    fn scoping_css() {
-        let css = "/* theme */\n.a, .b .c {\n color: red;\n}\n.d { x: y; }\n";
-        assert_eq!(
-            scope_css(css, "html.dark"),
-            "html.dark .a, html.dark .b .c {\n color: red;\n}\nhtml.dark .d { x: y; }\n"
-        );
     }
 }

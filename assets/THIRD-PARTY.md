@@ -8,3 +8,16 @@ Apache License 2.0: https://github.com/mathjax/MathJax/blob/master/LICENSE
 To update it:
 
     curl -L https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg-full.js -o assets/tex-svg-full.js
+
+`languages.zip` holds the syntax highlighting grammars and language names of
+[GitHub Linguist](https://github.com/github-linguist/linguist) 9.8.2. Each
+grammar is under its own licence (MIT, Apache 2.0, BSD and similar); the texts
+are in `LICENSES.txt` inside the archive. To update it:
+
+    scripts/update-languages.py VERSION
+
+`themes/light.json` and `themes/dark.json` are adapted from InspiredGitHub by
+Seth Lopez and Base16 Ocean Dark by Chris Kempson, both under the MIT License.
+
+`vendor/giallo` is the highlighting engine, with small changes: see
+`vendor/giallo/DOQUP.md`.
