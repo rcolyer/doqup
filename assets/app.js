@@ -150,15 +150,62 @@ window.MathJax = {
     // Wait for images so a PDF export taken now is complete.
     await Promise.all(Array.from(content.querySelectorAll('img')).map((img) =>
       img.complete ? null : new Promise((r) => { img.onload = img.onerror = r; })));
-    if (gen === generation) send({ cmd: 'rendered' });
+    if (gen !== generation) return;
+    // Math and images have their sizes now.
+    markTables(content);
+    send({ cmd: 'rendered' });
   }
 
   // For printing: code blocks longer than this many lines may split
   // between pages; shorter ones, and short quotes and alerts, move whole
   // to the next page instead (see the print rules in style.css).
   const LONG_BLOCK_LINES = 15;
+  // Tables taller than this (half a Letter page inside the margins) may
+  // split between rows, unless a cell spans rows: those only split when taller
+  // than a page.
+  const LONG_TABLE_PX = 460;
+  const PAGE_PX = 900;
+
+  // Sorts tables into those that move whole and those that split, by their
+  // size on paper. For the latter it notes each cell's width, as their
+  // rows are then laid out one by one (see the print rules in style.css).
+  function markTables(root) {
+    const tables = Array.from(root.querySelectorAll('table')).filter((t) => !t.parentElement.closest('table'));
+    if (!tables.length) return;
+    const paper = document.createElement('div');
+    paper.className = 'markdown-body paper-measure';
+    const copies = tables.map((t) => t.cloneNode(true));
+    paper.append(...copies);
+    document.body.append(paper);
+    const sizes = copies.map((copy) => ({
+      height: copy.offsetHeight,
+      width: copy.offsetWidth,
+      cells: Array.from(copy.rows, (r) => Array.from(r.cells, (c) => c.getBoundingClientRect().width)),
+    }));
+    paper.remove();
+    tables.forEach((table, i) => {
+      const { height, width, cells } = sizes[i];
+      // Rows joined by a cell cannot be laid out one by one.
+      const separable = Array.from(table.rows).every((r) => Array.from(r.cells).every((c) => c.rowSpan === 1));
+      const long = height > (separable ? LONG_TABLE_PX : PAGE_PX);
+      table.classList.toggle('whole-table', !long);
+      table.classList.toggle('split-table', long && separable);
+      if (!long && !table.parentElement.classList.contains('table-box')) {
+        const box = document.createElement('div');
+        box.className = 'table-box';
+        table.before(box);
+        box.append(table);
+      }
+      if (!long || !separable) return;
+      table.style.setProperty('--width', `${width}px`);
+      Array.from(table.rows).forEach((row, r) => Array.from(row.cells).forEach((cell, c) => {
+        cell.style.setProperty('--column', `${100 * cells[r][c] / width}%`);
+      }));
+    });
+  }
 
   function markBlockSizes(root) {
+    markTables(root);
     root.querySelectorAll('pre').forEach((pre) => {
       const lines = pre.textContent.replace(/\n$/, '').split('\n').length;
       pre.classList.toggle('long-block', lines > LONG_BLOCK_LINES);
@@ -180,7 +227,7 @@ window.MathJax = {
   }
 
   function isWhole(el) {
-    if (el.matches('figure, pre:not(.long-block), .short-block, .math-display')) return true;
+    if (el.matches('figure, pre:not(.long-block), .table-box, .short-block, .math-display')) return true;
     // A paragraph holding only an image (or a linked one) or display math.
     if (el.matches('p') && !el.textContent.trim()) {
       return !!el.querySelector('img, svg, [data-math-style="display"]');

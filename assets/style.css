@@ -225,6 +225,13 @@ body {
 .markdown-body .math-display mjx-container { margin: 0 !important; }
 .markdown-body .math-error, .markdown-body mjx-merror { color: var(--caution); }
 
+/* Where app.js measures tables as they will be on paper: A4's width inside
+   the margins, with the print font size. */
+.paper-measure { position: absolute; left: -9999px; top: 0; visibility: hidden; max-width: none; width: 178mm; padding: 0; font-size: 11pt; }
+.paper-measure table { display: table; overflow: visible; }
+/* Some slack, as text is a little wider on paper than it measures here. */
+.markdown-body.paper-measure :is(th, td) { padding-left: 18px; padding-right: 18px; }
+
 /* Print ------------------------------------------------------------------ */
 /* Same margins as pdf.rs gives the platform's print settings (MARGINS_MM). */
 @page { margin: 18mm 16mm; }
@@ -250,6 +257,23 @@ body {
 
   .markdown-body table { display: table; width: auto; }
   .markdown-body thead { display: table-header-group; }
+  /* Tables: WebKit splits a row between pages even when told not to, leaving
+     an empty strip of it behind. It never splits an inline table, so one up
+     to half a page tall moves whole to the next page (app.js marks those,
+     and puts each in a block so that two do not share a line). */
+  .markdown-body table.whole-table { display: inline-table; vertical-align: top; break-inside: avoid; }
+  /* A longer one splits between rows, each laid out as a block of its own.
+     The header keeps room for the first rows below it, as headings do.
+     Windows's web view splits tables well, and repeats their headers. */
+  body:not([data-platform="windows"]) .markdown-body table.split-table {
+    display: block; width: var(--width); max-width: calc(100% - 1px); overflow: visible;
+    :is(thead, tbody, tfoot, caption) { display: block; }
+    caption { break-inside: avoid; padding-bottom: 84pt; margin-bottom: -80pt; }
+    thead { break-inside: avoid; padding-bottom: 60pt; margin-bottom: -60pt; }
+    tr { display: flex; break-inside: avoid; margin-top: -1px; }
+    :is(th, td) { flex: 0 0 var(--column); min-width: 0; box-sizing: border-box; align-content: center; }
+    :is(th, td) + :is(th, td) { border-left: 0; }
+  }
   .markdown-body tr, .markdown-body figure, .markdown-body .math-display,
   .markdown-body blockquote.short-block, .markdown-body .markdown-alert.short-block { break-inside: avoid; }
   /* Keep a heading with what follows. WebKit ignores break-after: avoid,
