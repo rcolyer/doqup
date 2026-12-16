@@ -32,7 +32,7 @@ This file exercises every feature of **doqup**. Toggle *GitHub Flavored* and
 ## Code
 
 ```rust
-/// Syntax highlighting is done in Rust by syntect.
+/// Syntax highlighting is done in Rust by giallo.
 fn main() {
     let greeting = "Hello, doqup!";
     println!("{greeting}");
