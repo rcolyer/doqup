@@ -24,6 +24,9 @@ These show [`examples/code.md`](examples/code.md) and
   GitHub knows it by (`csharp`, `c#`, `js`, `golang`, `console`, …) and by file extension
   (`cs`, `rs`, `h`). doqup uses GitHub's own grammars, from
   [Linguist](https://github.com/github-linguist/linguist), in light and dark colours.
+- **Extra** languages (toggle, on by default): highlighting for some 190 more that GitHub
+  does not colour, such as PL/SQL, Org, RISC-V and MIPS assembly, systemd units, Logo,
+  AutoHotkey 2, Hjson and log files. They never change how a language GitHub knows looks.
 - **MathJax** for `$inline$` and `$$display$$` TeX math, bundled so it works offline.
 - **Printing** through the system print dialog, with a print stylesheet.
 - **PDF export** to a file, from the window or the command line.
@@ -37,10 +40,10 @@ These show [`examples/code.md`](examples/code.md) and
 - Live reload when the file changes on disk, links between Markdown files, relative
   images, drag and drop, and zoom.
 
-The dialect toggles are in the toolbar and in the **View** menu.
+The three toggles are in the toolbar and in the **View** menu.
 
-doqup remembers the window size (and whether it was maximized), the GitHub Flavored
-and Pandoc toggles, Dark Mode once you have set it, and your editor, in `settings.json` in
+doqup remembers the window size (and whether it was maximized), the GitHub Flavored,
+Pandoc and Extra toggles, Dark Mode once you have set it, and your editor, in `settings.json` in
 `~/.config/doqup` on Linux, `~/Library/Application Support/doqup` on macOS, or
 `%APPDATA%\doqup` on Windows. Delete the file to go back to the defaults.
 
@@ -52,6 +55,7 @@ doqup [OPTIONS] [FILE]
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
     --no-gfm         Switch GitHub Flavored Markdown off for this run
     --no-pandoc      Switch Pandoc extensions off for this run
+    --no-extra       Switch highlighting of extra languages off for this run
     -h, --help       Show this help
     -V, --version    Show the version
 ```
@@ -71,6 +75,7 @@ the documents in the screenshots above.
 | Export PDF                  | Ctrl+Shift+E           |
 | Toggle GitHub Flavored      | Ctrl+Shift+G           |
 | Toggle Pandoc               | Ctrl+Shift+D           |
+| Toggle Extra                | Ctrl+Shift+X           |
 | Zoom in / out / actual size | Ctrl+= / Ctrl+- / Ctrl+0 |
 
 ## Building

@@ -125,6 +125,7 @@ fn index_html(page: &Page) -> String {
         "TITLE" => Some(escape_html(name.as_deref().unwrap_or("doqup"))),
         "GFM" => Some(checked(page.flavor.gfm).into()),
         "PANDOC" => Some(checked(page.flavor.pandoc).into()),
+        "EXTRA" => Some(checked(page.flavor.extra).into()),
         "NAME" => Some(escape_html(name.as_deref().unwrap_or(""))),
         "PATH" => Some(
             doc.map(|d| format!(" data-path=\"{}\"", escape_attr(&d.path.display().to_string()))).unwrap_or_default(),
@@ -315,7 +316,7 @@ mod tests {
     use super::*;
 
     fn page(doc: Option<PageDoc>) -> String {
-        index_html(&Page { dark: true, flavor: Flavor { gfm: true, pandoc: false }, doc })
+        index_html(&Page { dark: true, flavor: Flavor { gfm: true, pandoc: false, extra: true }, doc })
     }
 
     #[test]
@@ -341,6 +342,7 @@ mod tests {
         assert!(html.contains("class=\"welcome\""));
         assert!(html.contains("data-theme=\"dark\""));
         assert!(html.contains("id=\"opt-gfm\" checked>") && html.contains("id=\"opt-pandoc\">"));
+        assert!(html.contains("id=\"opt-extra\" checked>"));
         assert!(!html.contains("{{") && !html.contains("data-doc"));
     }
 

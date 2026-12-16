@@ -14,7 +14,13 @@ To update it:
 grammar is under its own licence (MIT, Apache 2.0, BSD and similar); the texts
 are in `LICENSES.txt` inside the archive. To update it:
 
-    scripts/update-languages.py VERSION
+    scripts/update-languages.py [LINGUIST_VERSION [TM_GRAMMARS_VERSION]]
+
+The Extra languages in it are grammars Linguist ships without listing a language
+for them, and grammars from Shiki's
+[tm-grammars](https://github.com/shikijs/textmate-grammars-themes) 1.32.22, whose
+notices are in `LICENSES.txt` too. Some of these are under the GPL 3.0 or LGPL 3.0;
+grammars with no known licence are left out.
 
 `themes/light.json` and `themes/dark.json` are adapted from InspiredGitHub by
 Seth Lopez and Base16 Ocean Dark by Chris Kempson, both under the MIT License.

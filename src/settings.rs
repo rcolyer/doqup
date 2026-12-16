@@ -15,6 +15,7 @@ pub struct Settings {
     pub dark: Option<bool>,
     pub gfm: bool,
     pub pandoc: bool,
+    pub extra: bool,
     pub window: Option<WindowState>,
     /// The command line that opens a document for editing; `%s` is its path.
     pub editor: Option<String>,
@@ -23,7 +24,7 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let flavor = Flavor::default();
-        Settings { dark: None, gfm: flavor.gfm, pandoc: flavor.pandoc, window: None, editor: None }
+        Settings { dark: None, gfm: flavor.gfm, pandoc: flavor.pandoc, extra: flavor.extra, window: None, editor: None }
     }
 }
 
@@ -90,6 +91,7 @@ mod tests {
             dark: Some(true),
             gfm: false,
             pandoc: true,
+            extra: false,
             window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true }),
             editor: Some("gvim %s".into()),
         };
@@ -113,13 +115,13 @@ mod tests {
         let s: Settings = serde_json::from_str(r#"{"gfm": false}"#).unwrap();
         assert_eq!(s, Settings { gfm: false, ..Settings::default() });
         assert_eq!(s.dark, None);
-        assert!(s.pandoc);
+        assert!(s.pandoc && s.extra);
     }
 
     #[test]
-    fn defaults_have_both_dialects_on_and_follow_system_theme() {
+    fn defaults_have_every_toggle_on_and_follow_system_theme() {
         let s = Settings::default();
-        assert!(s.gfm && s.pandoc);
+        assert!(s.gfm && s.pandoc && s.extra);
         assert_eq!(s.dark, None);
     }
 

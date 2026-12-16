@@ -6,7 +6,7 @@ use comrak::options::Plugins;
 use comrak::{Options, markdown_to_html, markdown_to_html_with_plugins};
 use serde::{Deserialize, Serialize};
 
-use crate::highlight::Highlighter;
+use crate::highlight::CodeBlocks;
 use crate::pandoc::{self, Meta};
 
 /// Which Markdown dialects are switched on. CommonMark, math and syntax
@@ -15,11 +15,13 @@ use crate::pandoc::{self, Meta};
 pub struct Flavor {
     pub gfm: bool,
     pub pandoc: bool,
+    /// Highlight code in more languages than GitHub does.
+    pub extra: bool,
 }
 
 impl Default for Flavor {
     fn default() -> Self {
-        Flavor { gfm: true, pandoc: true }
+        Flavor { gfm: true, pandoc: true, extra: true }
     }
 }
 
@@ -90,8 +92,9 @@ pub fn render(src: &str, flavor: Flavor) -> String {
     };
 
     let options = options(flavor);
+    let code = CodeBlocks::new(flavor.extra);
     let mut plugins = Plugins::default();
-    plugins.render.codefence_syntax_highlighter = Some(Highlighter::get());
+    plugins.render.codefence_syntax_highlighter = Some(&code);
 
     let mut html = String::new();
     if flavor.pandoc && !meta.is_empty() {
@@ -134,10 +137,10 @@ fn title_header(meta: &Meta, options: &Options) -> String {
 mod tests {
     use super::*;
 
-    const ALL: Flavor = Flavor { gfm: true, pandoc: true };
-    const GFM: Flavor = Flavor { gfm: true, pandoc: false };
-    const PANDOC: Flavor = Flavor { gfm: false, pandoc: true };
-    const PLAIN: Flavor = Flavor { gfm: false, pandoc: false };
+    const ALL: Flavor = Flavor { gfm: true, pandoc: true, extra: true };
+    const GFM: Flavor = Flavor { gfm: true, pandoc: false, extra: true };
+    const PANDOC: Flavor = Flavor { gfm: false, pandoc: true, extra: true };
+    const PLAIN: Flavor = Flavor { gfm: false, pandoc: false, extra: true };
 
     #[test]
     fn tasklists_follow_gfm() {

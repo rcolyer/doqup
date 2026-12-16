@@ -42,6 +42,7 @@ OPTIONS:
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
     --no-gfm         Switch GitHub Flavored Markdown off for this run
     --no-pandoc      Switch Pandoc extensions off for this run
+    --no-extra       Switch highlighting of extra languages off for this run
     -h, --help       Show this help
     -V, --version    Show the version
 ";
@@ -72,6 +73,7 @@ struct Cli {
     pdf: Option<PathBuf>,
     no_gfm: bool,
     no_pandoc: bool,
+    no_extra: bool,
 }
 
 fn parse_args() -> Result<Cli, String> {
@@ -90,6 +92,7 @@ fn parse_args() -> Result<Cli, String> {
             Some("--pdf") => cli.pdf = Some(args.next().ok_or("--pdf needs an output file")?.into()),
             Some("--no-gfm") => cli.no_gfm = true,
             Some("--no-pandoc") => cli.no_pandoc = true,
+            Some("--no-extra") => cli.no_extra = true,
             // macOS passes this when launched from Finder.
             Some(s) if s.starts_with("-psn_") => {}
             Some(s) if s.starts_with('-') && s.len() > 1 => return Err(format!("unknown option {s}")),
@@ -132,6 +135,7 @@ enum Ipc {
     Flavor {
         gfm: bool,
         pandoc: bool,
+        extra: bool,
     },
     Link {
         href: String,
@@ -381,8 +385,10 @@ impl App {
         self.flavor = flavor;
         self.menu.gfm.set_checked(flavor.gfm);
         self.menu.pandoc.set_checked(flavor.pandoc);
+        self.menu.extra.set_checked(flavor.extra);
         self.settings.gfm = flavor.gfm;
         self.settings.pandoc = flavor.pandoc;
+        self.settings.extra = flavor.extra;
         self.save_settings();
         self.push(View::Keep);
     }
@@ -558,6 +564,10 @@ impl App {
                 let f = Flavor { pandoc: self.menu.pandoc.is_checked(), ..self.flavor };
                 self.set_flavor(f);
             }
+            menu::EXTRA => {
+                let f = Flavor { extra: self.menu.extra.is_checked(), ..self.flavor };
+                self.set_flavor(f);
+            }
             menu::DARK => self.set_dark(self.menu.dark.is_checked()),
             menu::ZOOM_IN => self.zoom(Some(1.1)),
             menu::ZOOM_OUT => self.zoom(Some(1.0 / 1.1)),
@@ -584,7 +594,7 @@ impl App {
                     self.export(path);
                 }
             }
-            Ipc::Flavor { gfm, pandoc } => self.set_flavor(Flavor { gfm, pandoc }),
+            Ipc::Flavor { gfm, pandoc, extra } => self.set_flavor(Flavor { gfm, pandoc, extra }),
             Ipc::Link { href } => self.follow_link(&href),
             Ipc::Anchor { anchor, heading } => {
                 if let Some(path) = self.doc.clone() {
@@ -738,7 +748,11 @@ fn main() {
     };
     let batch = cli.pdf.is_some();
     let settings = Settings::path().map(|p| Settings::load_from(&p)).unwrap_or_default();
-    let flavor = Flavor { gfm: settings.gfm && !cli.no_gfm, pandoc: settings.pandoc && !cli.no_pandoc };
+    let flavor = Flavor {
+        gfm: settings.gfm && !cli.no_gfm,
+        pandoc: settings.pandoc && !cli.no_pandoc,
+        extra: settings.extra && !cli.no_extra,
+    };
     let saved_window = settings.window.and_then(WindowState::sane);
     let size = saved_window.map(|w| LogicalSize::new(w.width, w.height)).unwrap_or(LogicalSize::new(980.0, 860.0));
 

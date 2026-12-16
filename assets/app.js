@@ -118,6 +118,7 @@ window.MathJax = {
   function setFlavor(flavor) {
     document.getElementById('opt-gfm').checked = !!flavor.gfm;
     document.getElementById('opt-pandoc').checked = !!flavor.pandoc;
+    document.getElementById('opt-extra').checked = !!flavor.extra;
   }
 
   async function setContent(payload) {
@@ -508,9 +509,10 @@ window.MathJax = {
       'o': 'open', 'r': 'reload', 'e': 'edit', ',': 'preferences', 'p': 'print', 'q': 'quit',
       '=': 'zoom_in', '+': 'zoom_in', '-': 'zoom_out', '0': 'zoom_reset',
     };
-    if (event.shiftKey && (key === 'g' || key === 'd')) {
+    const toggles = { 'g': 'opt-gfm', 'd': 'opt-pandoc', 'x': 'opt-extra' };
+    if (event.shiftKey && toggles[key]) {
       event.preventDefault();
-      const box = document.getElementById(key === 'g' ? 'opt-gfm' : 'opt-pandoc');
+      const box = document.getElementById(toggles[key]);
       box.checked = !box.checked;
       box.dispatchEvent(new Event('change'));
       return;
@@ -545,9 +547,11 @@ window.MathJax = {
       cmd: 'flavor',
       gfm: document.getElementById('opt-gfm').checked,
       pandoc: document.getElementById('opt-pandoc').checked,
+      extra: document.getElementById('opt-extra').checked,
     });
     document.getElementById('opt-gfm').addEventListener('change', flavorChanged);
     document.getElementById('opt-pandoc').addEventListener('change', flavorChanged);
+    document.getElementById('opt-extra').addEventListener('change', flavorChanged);
     document.getElementById('content').addEventListener('click', onLinkClick);
     document.addEventListener('keydown', onKey);
     document.addEventListener('keydown', onHistoryKey);

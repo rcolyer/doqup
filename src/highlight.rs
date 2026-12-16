@@ -1,5 +1,6 @@
 //! Syntax highlighting of fenced code, with the grammars and language names
-//! GitHub uses (see scripts/update-languages.py).
+//! GitHub uses, and extra languages from the same sources (see
+//! scripts/update-languages.py).
 
 use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
@@ -27,13 +28,27 @@ const DARK_PREFIX: &str = "hl-d";
 struct Table {
     /// What may follow ``` , in lowercase, and the scope of its grammar.
     names: HashMap<String, String>,
+    /// The same for the languages GitHub does not highlight.
+    extra: HashMap<String, String>,
     /// The other grammars each grammar refers to.
     includes: HashMap<String, Vec<String>>,
 }
 
-pub struct Highlighter {
+struct Highlighter {
     table: Table,
     grammars: Mutex<Grammars>,
+}
+
+/// Highlights the code blocks of a document.
+pub struct CodeBlocks {
+    /// Whether to highlight more languages than GitHub does.
+    extra: bool,
+}
+
+impl CodeBlocks {
+    pub fn new(extra: bool) -> CodeBlocks {
+        CodeBlocks { extra }
+    }
 }
 
 /// The grammars opened so far. There are hundreds, and most documents use a
@@ -45,7 +60,7 @@ struct Grammars {
 }
 
 impl Highlighter {
-    pub fn get() -> &'static Highlighter {
+    fn get() -> &'static Highlighter {
         static HIGHLIGHTER: OnceLock<Highlighter> = OnceLock::new();
         HIGHLIGHTER.get_or_init(Highlighter::new)
     }
@@ -62,8 +77,12 @@ impl Highlighter {
 
     /// The grammar for a code block: by its language or, without one, by its
     /// `#!` line.
-    fn scope(&self, lang: &str, code: &str) -> Option<&str> {
-        let find = |name: &str| self.table.names.get(&name.to_lowercase()).map(String::as_str);
+    fn scope(&self, lang: &str, code: &str, extra: bool) -> Option<&str> {
+        let find = |name: &str| {
+            let name = name.to_lowercase();
+            let more = || self.table.extra.get(&name).filter(|_| extra);
+            self.table.names.get(&name).or_else(more).map(String::as_str)
+        };
         if lang.is_empty() {
             return find(interpreter(code)?);
         }
@@ -216,11 +235,12 @@ fn theme_css(css: &mut String, theme: &str, selector: &str) {
     let _ = writeln!(css, "{selector}-u {{ text-decoration: underline; }}");
 }
 
-impl SyntaxHighlighterAdapter for Highlighter {
+impl SyntaxHighlighterAdapter for CodeBlocks {
     fn write_highlighted(&self, output: &mut dyn fmt::Write, block: &SyntaxHighlightMeta<'_>) -> fmt::Result {
-        let html = self.scope(block.lang, block.code).and_then(|scope| {
+        let highlighter = Highlighter::get();
+        let html = highlighter.scope(block.lang, block.code, self.extra).and_then(|scope| {
             // A fault in some grammar must not cost the reader the document.
-            catch_unwind(AssertUnwindSafe(|| self.highlight(scope, block.code))).ok().flatten()
+            catch_unwind(AssertUnwindSafe(|| highlighter.highlight(scope, block.code))).ok().flatten()
         });
         match html {
             Some(html) => output.write_str(&html),
@@ -252,12 +272,12 @@ mod tests {
     use super::*;
 
     fn scope(lang: &str) -> Option<&str> {
-        Highlighter::get().scope(lang, "")
+        Highlighter::get().scope(lang, "", false)
     }
 
     fn html(lang: &str, code: &str) -> String {
         let h = Highlighter::get();
-        h.highlight(h.scope(lang, code).unwrap(), code).unwrap()
+        h.highlight(h.scope(lang, code, true).unwrap(), code).unwrap()
     }
 
     #[test]
@@ -287,11 +307,41 @@ mod tests {
     }
 
     #[test]
+    fn extra_languages_are_known_when_on() {
+        let h = Highlighter::get();
+        for (name, want) in [
+            ("plsql", "source.plsql.oracle"),
+            ("Org", "source.org"),
+            ("risc-v", "source.riscv"),
+            ("systemd", "source.systemd"),
+            ("mips", "source.mips"),
+            ("logo", "source.logo"),
+        ] {
+            assert_eq!(h.scope(name, "", true), Some(want), "{name}");
+            assert_eq!(h.scope(name, "", false), None, "{name}");
+        }
+        // They never replace a language GitHub has.
+        assert!(h.table.extra.keys().all(|name| !h.table.names.contains_key(name)));
+        for plain in ["text", "txt", "plaintext", "nonsense"] {
+            assert_eq!(h.scope(plain, "", true), None, "{plain}");
+        }
+    }
+
+    #[test]
+    fn openscad_is_highlighted() {
+        let code = "// A box\nmodule box(size = 10) {\n  translate([0, 0, 5]) cube(size, center = true);\n}\n";
+        for name in ["openscad", "OpenSCAD", "scad"] {
+            assert_eq!(scope(name), Some("source.scad"), "{name}");
+            assert!(html(name, code).matches("hl-l-").count() > 8, "{}", html(name, code));
+        }
+    }
+
+    #[test]
     fn scripts_without_a_language_go_by_their_first_line() {
         let h = Highlighter::get();
-        assert_eq!(h.scope("", "#!/usr/bin/env python3.12\n"), Some("source.python"));
-        assert_eq!(h.scope("", "#!/bin/bash -e\n"), Some("source.shell"));
-        assert_eq!(h.scope("", "just words\n"), None);
+        assert_eq!(h.scope("", "#!/usr/bin/env python3.12\n", false), Some("source.python"));
+        assert_eq!(h.scope("", "#!/bin/bash -e\n", false), Some("source.shell"));
+        assert_eq!(h.scope("", "just words\n", true), None);
     }
 
     #[test]
@@ -329,8 +379,8 @@ mod tests {
     #[test]
     fn every_grammar_loads() {
         let h = Highlighter::new();
-        let scopes: BTreeSet<_> = h.table.names.values().collect();
-        assert!(scopes.len() > 600);
+        let scopes: BTreeSet<_> = h.table.names.values().chain(h.table.extra.values()).collect();
+        assert!(scopes.len() > 800);
         let broken: Vec<_> = scopes
             .into_iter()
             .filter(|scope| !matches!(catch_unwind(AssertUnwindSafe(|| h.highlight(scope, "x\n"))), Ok(Some(_))))

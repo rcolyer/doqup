@@ -8,7 +8,11 @@ licences. Where Linguist left out part of a grammar, it is put back from the
 grammar's own repository. Needs PyYAML. Run from the repository root; afterwards run
 `cargo test`, which loads every grammar.
 
-    scripts/update-languages.py [VERSION]
+    scripts/update-languages.py [LINGUIST_VERSION [TM_GRAMMARS_VERSION]]
+
+The Extra languages, those GitHub does not highlight, come from Shiki's
+tm-grammars package and from grammars Linguist ships but gives no language.
+The package is only read, never run.
 """
 
 import io
@@ -17,6 +21,7 @@ import plistlib
 import re
 import sys
 import tarfile
+import time
 import urllib.error
 import urllib.request
 import zipfile
@@ -24,6 +29,8 @@ import zipfile
 import yaml
 
 VERSION = sys.argv[1] if len(sys.argv) > 1 else "9.8.2"
+# The grammars the giallo engine is made for, for the Extra languages.
+EXTRA_VERSION = sys.argv[2] if len(sys.argv) > 2 else "1.32.22"
 OUT = "assets/languages.zip"
 
 # Regexes that doqup's engine cannot parse, or that take it gigabytes to
@@ -57,10 +64,22 @@ FIXES = {
 TIES = {"txt": "Text", "s": "Assembly", "cls": "TeX"}
 
 
+# What the grammars call themselves, by scope.
+TITLES = {}
+
+
 def fetch(url):
     print("fetching", url)
-    with urllib.request.urlopen(url) as r:
-        return r.read()
+    for wait in (5, 20, 60, None):
+        try:
+            with urllib.request.urlopen(url, timeout=120) as r:
+                return r.read()
+        except urllib.error.URLError as e:
+            # Try again when the server is at fault.
+            if wait is None or getattr(e, "code", 500) < 500:
+                raise
+            print(f"  {e}; trying again in {wait} s")
+            time.sleep(wait)
 
 
 def grammars():
@@ -72,6 +91,7 @@ def grammars():
         if re.fullmatch(r"grammars/.+\.json", member.name):
             grammar = json.load(data.extractfile(member))
             # The engine finds a grammar by its name; make that the scope.
+            TITLES[grammar["scopeName"]] = grammar.get("name")
             grammar["name"] = grammar["scopeName"]
             out[grammar["scopeName"]] = grammar
     return out
@@ -263,6 +283,72 @@ def language_table(languages, popular, known):
     return {n: s for n, s in sorted(names.items()) if s in known}
 
 
+# Licences that allow use in a GPLv3 program.
+EXTRA_LICENCES = {"MIT", "MIT-0", "Apache-2.0", "BSD-2-Clause", "BSD-3-Clause", "ISC", "MPL-2.0", "Unlicense", "0BSD", "CC0-1.0", "GPL-3.0", "LGPL-3.0", "TextMate"}
+
+# Licences the index lacks or cannot name, read in the repositories.
+LICENCES_READ = {
+    "ahk2": "LGPL-3.0",
+    # "Permission to copy, use, modify, sell and distribute this software is granted."
+    "logo": "TextMate",
+    "mipsasm": "TextMate",
+}
+
+
+def licence(entry):
+    return LICENCES_READ.get(entry["name"], entry.get("license"))
+
+
+def extra_grammars():
+    """The tm-grammars package: its index, its grammars by scope, its notices."""
+    url = f"https://registry.npmjs.org/tm-grammars/-/tm-grammars-{EXTRA_VERSION}.tgz"
+    package = tarfile.open(fileobj=io.BytesIO(fetch(url)))
+    read = lambda name: package.extractfile(f"package/{name}").read().decode()
+    # The index is a JavaScript list that is also valid YAML.
+    index = re.search(r"export const grammars = (\[.*?\n\])", read("index.js"), re.S)[1]
+    index = yaml.safe_load(index.replace("\\'", "''"))
+    found = {}
+    for entry in index:
+        if licence(entry) not in EXTRA_LICENCES:
+            continue
+        grammar = json.loads(read(f"grammars/{entry['name']}.json"))
+        grammar["name"] = grammar["scopeName"]
+        found[grammar["scopeName"]] = grammar
+    return index, found, read("NOTICE")
+
+
+def extra_table(index, languages, names, unused):
+    """Names GitHub does not highlight -> scope."""
+    extra = {}
+    for entry in index:
+        own = [entry["name"], entry["displayName"], *entry.get("aliases", [])]
+        if entry["name"] == "dream-maker":
+            own.append("DM")  # What GitHub calls it.
+        if licence(entry) not in EXTRA_LICENCES:
+            new = [n for n in own if n.lower() not in names]
+            # GitHub may have a grammar of its own under one of the names.
+            if known := next((names[n.lower()] for n in own if n.lower() in names), None):
+                extra.update((n.lower(), known) for n in new)
+            elif new:
+                print(f"  skipping {new}: licence {entry.get('license')}, {entry.get('source')}")
+            continue
+        # A language GitHub knows but does not highlight: take all its names.
+        for name, lang in languages.items():
+            theirs = [name, *lang.get("aliases", [])]
+            if {n.lower() for n in own} & {n.lower() for n in theirs} and name.lower() not in names:
+                own += [*theirs, re.sub(r"\s", "-", name), *(e.lstrip(".") for e in lang.get("extensions", []))]
+        for n in own:
+            if n.lower() not in names:
+                extra.setdefault(n.lower(), entry["scopeName"])
+    for title, scope in sorted(unused):
+        for n in (title, re.sub(r"\s", "-", title)):
+            if n.lower() not in names:
+                extra.setdefault(n.lower(), scope)
+    for n in ("text", "txt", "plain", "plaintext"):
+        extra.pop(n, None)
+    return dict(sorted(extra.items()))
+
+
 def main():
     source = tarfile.open(
         fileobj=io.BytesIO(fetch(f"https://github.com/github-linguist/linguist/archive/refs/tags/v{VERSION}.tar.gz"))
@@ -293,7 +379,21 @@ def main():
 
     # Keep the grammars languages use, and those they include in turn.
     table = language_table(languages, popular, all_grammars)
-    needed, todo = {}, sorted(set(table.values()))
+    index, more, notices = extra_grammars()
+    for grammar in more.values():
+        strip_all_comments(grammar)
+    used = {lang["tm_scope"] for lang in languages.values()}
+    included = set().union(*(includes(g) for g in all_grammars.values()))
+    unused = [
+        (TITLES[scope], scope)
+        for scope, grammar in all_grammars.items()
+        if scope not in used | included and TITLES[scope] and "injectionSelector" not in grammar
+    ]
+    print("unused by Linguist:", sorted(unused))
+    all_grammars = {**more, **all_grammars}
+    extra = extra_table(index, languages, table, unused)
+
+    needed, todo = {}, sorted({*table.values(), *extra.values()})
     while todo:
         scope = todo.pop()
         if scope not in needed and scope in all_grammars:
@@ -305,6 +405,8 @@ def main():
         texts = [x if isinstance(x, str) else x["text"] for x in dep["licenses"] + dep.get("notices", [])]
         licences.append("\n\n".join([f"{name}\n{dep.get('homepage', '')}\nLicence: {dep['license']}", *texts]))
 
+    licences.append(f"Grammars from tm-grammars {EXTRA_VERSION} (https://github.com/shikijs/textmate-grammars-themes):\n\n{notices}")
+
     with zipfile.ZipFile(OUT, "w") as z:
 
         def add(name, text):
@@ -313,12 +415,13 @@ def main():
 
         compact = lambda value: json.dumps(value, ensure_ascii=False, separators=(",", ":"))
         add("LICENSES.txt", ("\n\n" + "=" * 72 + "\n\n").join(licences))
-        add("languages.json", compact({"names": table, "includes": dict(sorted(needed.items()))}))
+        add("languages.json", compact({"names": table, "extra": extra, "includes": dict(sorted(needed.items()))}))
         for scope in sorted(needed):
             add(f"grammars/{scope}.json", compact(all_grammars[scope]))
 
     without = sorted(n for n, lang in languages.items() if lang["tm_scope"] not in needed)
     print(f"{OUT}: {len(languages) - len(without)} languages, {len(table)} names, {len(needed)} grammars")
+    print(f"extra: {len(extra)} names, {len(set(extra.values()) - set(table.values()))} more grammars:", extra)
     print("without a grammar on GitHub:", ", ".join(without))
 
 

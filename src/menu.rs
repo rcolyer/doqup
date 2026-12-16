@@ -19,6 +19,7 @@ pub const EXPORT_PDF: &str = "export_pdf";
 pub const QUIT: &str = "quit";
 pub const GFM: &str = "gfm";
 pub const PANDOC: &str = "pandoc";
+pub const EXTRA: &str = "extra";
 pub const DARK: &str = "dark";
 pub const ZOOM_IN: &str = "zoom_in";
 pub const ZOOM_OUT: &str = "zoom_out";
@@ -28,6 +29,7 @@ pub struct AppMenu {
     menu: Menu,
     pub gfm: CheckMenuItem,
     pub pandoc: CheckMenuItem,
+    pub extra: CheckMenuItem,
     pub dark: CheckMenuItem,
 }
 
@@ -80,6 +82,7 @@ impl AppMenu {
             CheckMenuItem::with_id(GFM, "&GitHub Flavored Markdown", true, flavor.gfm, accel("CmdOrCtrl+Shift+G"));
         let pandoc =
             CheckMenuItem::with_id(PANDOC, "&Pandoc Extensions", true, flavor.pandoc, accel("CmdOrCtrl+Shift+D"));
+        let extra = CheckMenuItem::with_id(EXTRA, "E&xtra Languages", true, flavor.extra, accel("CmdOrCtrl+Shift+X"));
         let dark_item = CheckMenuItem::with_id(DARK, "&Dark Mode", true, dark, None);
 
         let open = MenuItem::with_id(OPEN, "&Open…", true, accel("CmdOrCtrl+O"));
@@ -132,6 +135,7 @@ impl AppMenu {
             &[
                 &gfm,
                 &pandoc,
+                &extra,
                 &sep(),
                 &dark_item,
                 &sep(),
@@ -146,7 +150,7 @@ impl AppMenu {
         #[cfg(not(target_os = "macos"))]
         menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
 
-        AppMenu { menu, gfm, pandoc, dark: dark_item }
+        AppMenu { menu, gfm, pandoc, extra, dark: dark_item }
     }
 
     pub fn attach(&self, window: &Window) {
