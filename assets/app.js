@@ -53,6 +53,7 @@ window.MathJax = {
   // Back or forward within the same document: just move the view.
   function restore(nav, y) {
     flushScroll();
+    held = null;
     currentNav = nav;
     window.scrollTo(0, y);
     reportScroll();
@@ -121,10 +122,23 @@ window.MathJax = {
     document.getElementById('opt-extra').checked = !!flavor.extra;
   }
 
+  // The heading a document was opened at. The layout can still change below
+  // it (a new window gets its size after the page has loaded; images come in
+  // late), so the view stays on it until the reader does something.
+  let held = null;
+
+  function holdHeading() {
+    new ResizeObserver(() => held?.scrollIntoView()).observe(document.getElementById('content'));
+    for (const type of ['wheel', 'keydown', 'mousedown', 'touchstart']) {
+      window.addEventListener(type, () => { held = null; }, { capture: true, passive: true });
+    }
+  }
+
   async function setContent(payload) {
     const gen = ++generation;
     const content = document.getElementById('content');
     flushScroll();
+    held = null;
     currentNav = payload.nav ?? null;
     const scroll = payload.keepScroll ? window.scrollY : (payload.scrollTo ?? 0);
     // No html: the page was served with the document already in it.
@@ -143,6 +157,7 @@ window.MathJax = {
       const target = document.getElementById(payload.anchor);
       if (target) {
         target.scrollIntoView();
+        held = target;
         send({ cmd: 'label', nav: payload.nav, heading: target.textContent });
       }
     }
@@ -663,6 +678,7 @@ window.MathJax = {
 
   document.addEventListener('DOMContentLoaded', () => {
     trackToolbarHeight();
+    holdHeading();
     initEditorDialog();
     document.querySelectorAll('#toolbar button[data-cmd]').forEach((b) => {
       b.addEventListener('click', () => send({ cmd: b.dataset.cmd }));

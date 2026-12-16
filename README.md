@@ -33,6 +33,8 @@ These show [`examples/code.md`](examples/code.md) and
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.
+- **Open Link in New Window**, in a link's right-click menu, opens a Markdown document in a
+  second window, at the section the link names.
 - **Edit md** opens the document in your editor; doqup shows your changes each time you
   save. The first time, it offers the editors it finds (GVim, Vim in your terminal, VS
   Code, Sublime Text, Typora, Notepad++, …) or takes a command line of your own, with `%s`
@@ -53,6 +55,7 @@ Pandoc and Extra toggles, Dark Mode once you have set it, and your editor, in `s
 doqup [OPTIONS] [FILE]
 
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
+    --section <ID>   Open FILE at the heading with this id
     --no-gfm         Switch GitHub Flavored Markdown off for this run
     --no-pandoc      Switch Pandoc extensions off for this run
     --no-extra       Switch highlighting of extra languages off for this run

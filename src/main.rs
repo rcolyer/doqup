@@ -8,6 +8,7 @@ mod editor;
 mod highlight;
 mod history;
 mod icon;
+mod link_menu;
 mod menu;
 mod pandoc;
 mod pdf;
@@ -40,6 +41,7 @@ USAGE:
 
 OPTIONS:
     --pdf <OUT>      Export FILE to the PDF file OUT and exit
+    --section <ID>   Open FILE at the heading with this id
     --no-gfm         Switch GitHub Flavored Markdown off for this run
     --no-pandoc      Switch Pandoc extensions off for this run
     --no-extra       Switch highlighting of extra languages off for this run
@@ -51,6 +53,8 @@ pub enum UserEvent {
     Menu(muda::MenuEvent),
     Ipc(String),
     Navigate(String),
+    /// "Open Link in New Window" in the link's menu.
+    NewWindow(String),
     FileChanged,
     Dropped(PathBuf),
     ExportDone(PathBuf, Result<(), String>),
@@ -71,6 +75,7 @@ struct PageState {
 struct Cli {
     file: Option<PathBuf>,
     pdf: Option<PathBuf>,
+    section: Option<String>,
     no_gfm: bool,
     no_pandoc: bool,
     no_extra: bool,
@@ -90,6 +95,10 @@ fn parse_args() -> Result<Cli, String> {
                 std::process::exit(0);
             }
             Some("--pdf") => cli.pdf = Some(args.next().ok_or("--pdf needs an output file")?.into()),
+            Some("--section") => {
+                let id = args.next().and_then(|a| a.into_string().ok());
+                cli.section = Some(id.ok_or("--section needs the id of a heading")?);
+            }
             Some("--no-gfm") => cli.no_gfm = true,
             Some("--no-pandoc") => cli.no_pandoc = true,
             Some("--no-extra") => cli.no_extra = true,
@@ -218,6 +227,12 @@ fn background(dark: bool) -> (u8, u8, u8, u8) {
     if dark { (0x0d, 0x11, 0x17, 0xff) } else { (0xff, 0xff, 0xff, 0xff) }
 }
 
+/// The name of a history step until the page gives the heading's text.
+fn step_label(path: &Path, anchor: Option<&str>) -> String {
+    let name = file_label(path);
+    anchor.map(|a| format!("{name} › #{a}")).unwrap_or(name)
+}
+
 /// A document's name as the history menus show it.
 fn file_label(path: &Path) -> String {
     path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| path.display().to_string())
@@ -241,6 +256,24 @@ fn is_markdown(path: &Path) -> bool {
         ext.as_str(),
         "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn" | "mdtxt" | "mdtext" | "text" | "txt" | "rmd" | "qmd"
     )
+}
+
+/// Starts another doqup showing `path`, with this one's toggles.
+fn new_window(path: &Path, anchor: Option<&str>, flavor: Flavor) -> std::io::Result<()> {
+    let mut cmd = std::process::Command::new(std::env::current_exe()?);
+    cmd.arg(path);
+    if let Some(anchor) = anchor {
+        cmd.args(["--section", anchor]);
+    }
+    for (on, option) in [(flavor.gfm, "--no-gfm"), (flavor.pandoc, "--no-pandoc"), (flavor.extra, "--no-extra")] {
+        if !on {
+            cmd.arg(option);
+        }
+    }
+    let mut child = cmd.spawn()?;
+    // Take note when it ends, so that no zombie stays behind.
+    std::thread::spawn(move || child.wait());
+    Ok(())
 }
 
 impl App {
@@ -271,11 +304,7 @@ impl App {
     /// Opens `path` as a new history step.
     fn visit(&mut self, path: PathBuf, anchor: Option<String>) {
         let path = std::path::absolute(&path).unwrap_or(path);
-        let name = file_label(&path);
-        let label = match &anchor {
-            Some(a) => format!("{name} › #{a}"),
-            None => name,
-        };
+        let label = step_label(&path, anchor.as_deref());
         self.history.visit(path, anchor.clone(), label);
         self.show_current(View::Target(anchor));
     }
@@ -522,6 +551,23 @@ impl App {
             && let Err(e) = open::that_detached(href)
         {
             self.toast(&format!("Cannot open {href}: {e}"), true);
+        }
+    }
+
+    /// Opens a link to a document, or to a section of this one, in another
+    /// doqup. Other links open in a window of their own program anyway.
+    fn open_in_new_window(&mut self, url: &str) {
+        let target = serve::file_for_url(url);
+        let (path, anchor) = match (target, &self.doc) {
+            (Some((_, anchor)), Some(doc)) if serve::is_page_url(url) && anchor.is_some() => (doc.clone(), anchor),
+            (Some((path, _)), _) if !path.exists() => {
+                return self.toast(&format!("Not found: {}", path.display()), true);
+            }
+            (Some((path, anchor)), _) if is_markdown(&path) && path.is_file() => (path, anchor),
+            _ => return self.follow_link(url),
+        };
+        if let Err(e) = new_window(&path, anchor.as_deref(), self.flavor) {
+            self.toast(&format!("Cannot open a new window: {e}"), true);
         }
     }
 
@@ -802,11 +848,13 @@ fn main() {
 
     let syntax_css: Arc<[u8]> = highlight::css().into_bytes().into();
     let start_doc = cli.file.as_ref().map(|f| std::path::absolute(f).unwrap_or(f.clone()));
-    let page = Arc::new(Mutex::new(PageState { flavor, doc: start_doc, ..Default::default() }));
+    let page =
+        Arc::new(Mutex::new(PageState { flavor, doc: start_doc, anchor: cli.section.clone(), ..Default::default() }));
     let serve_page = page.clone();
     let serve_dark = dark.clone();
     let ipc_proxy = proxy.clone();
     let nav_proxy = proxy.clone();
+    let window_proxy = proxy.clone();
     let drop_proxy = proxy.clone();
     let builder = WebViewBuilder::new()
         .with_custom_protocol(serve::SCHEME.into(), move |_id, req| {
@@ -833,7 +881,11 @@ fn main() {
                 false
             }
         })
-        .with_new_window_req_handler(|_url, _features| wry::NewWindowResponse::Deny)
+        .with_new_window_req_handler(move |url, _features| {
+            // doqup opens the window itself, with its own menu and toolbar.
+            let _ = window_proxy.send_event(UserEvent::NewWindow(url));
+            wry::NewWindowResponse::Deny
+        })
         .with_drag_drop_handler(move |event| {
             if let DragDropEvent::Drop { paths, .. } = event
                 && let Some(p) = paths.into_iter().next()
@@ -857,6 +909,7 @@ fn main() {
     let webview = webview.expect("cannot create web view");
     #[cfg(target_os = "linux")]
     configure_webview(&webview);
+    link_menu::remove_download(&webview);
     // Load only now: some settings (compositing) break input if they change
     // after a page has started loading.
     webview.load_url(&start_url).expect("cannot load page");
@@ -901,10 +954,10 @@ fn main() {
             std::process::exit(1);
         }
         // The page is already loading this document's folder.
-        app.history.visit(file.clone(), None, file_label(&file));
+        app.history.visit(file.clone(), cli.section.clone(), step_label(&file, cli.section.as_deref()));
         app.doc = Some(file.clone());
         *app.watched.lock().unwrap() = Some(file);
-        app.pending_view = Some(View::Target(None));
+        app.pending_view = Some(View::Target(cli.section));
         app.set_title();
     }
     if let Some(out) = cli.pdf {
@@ -930,6 +983,7 @@ fn main() {
             Event::UserEvent(UserEvent::Menu(e)) => app.command(e.id.0.as_str(), control_flow),
             Event::UserEvent(UserEvent::Ipc(msg)) => app.ipc(&msg, control_flow),
             Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
+            Event::UserEvent(UserEvent::NewWindow(url)) => app.open_in_new_window(&url),
             Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
             Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
             Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),

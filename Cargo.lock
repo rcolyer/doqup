@@ -512,6 +512,7 @@ dependencies = [
 name = "doqup"
 version = "0.1.0"
 dependencies = [
+ "block2",
  "comrak",
  "dirs",
  "giallo",
