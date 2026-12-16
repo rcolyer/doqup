@@ -546,6 +546,83 @@ window.MathJax = {
     }
   }
 
+  // Selecting text toward the left or right edge of a wide code block (or
+  // table, or formula) scrolls it. Web views do this only once the pointer is
+  // past the edge and still moving; this starts a little before the edge, goes
+  // faster the nearer it is, and leaves it to the web view when that scrolls.
+  const EDGE_PX = 32;
+  let drag = null;
+
+  // Comes before any selecting with the mouse, but not before dragging a
+  // scroll bar or text that is already selected.
+  function onSelectStart(event) {
+    const from = event.target.nodeType === Node.ELEMENT_NODE ? event.target : event.target.parentElement;
+    const box = from?.closest('#content pre, #content table, #content .math-display');
+    if (!pressedAt || !box || box.scrollWidth <= box.clientWidth) return;
+    const { x, y } = pressedAt;
+    endDragScroll();
+    drag = { box, x, y, min: x, max: x, left: box.scrollLeft, time: performance.now(), theirs: -Infinity, frame: 0 };
+    drag.frame = requestAnimationFrame(dragScroll);
+  }
+
+  let pressedAt = null;
+
+  function onDragStart(event) {
+    pressedAt = event.button === 0 ? { x: event.clientX, y: event.clientY } : null;
+    endDragScroll();
+  }
+
+  function onDragMove(event) {
+    if (!drag) return;
+    if (!(event.buttons & 1)) return endDragScroll();
+    drag.x = event.clientX;
+    drag.y = event.clientY;
+    drag.min = Math.min(drag.min, drag.x);
+    drag.max = Math.max(drag.max, drag.x);
+  }
+
+  function endDragScroll() {
+    if (drag) cancelAnimationFrame(drag.frame);
+    drag = null;
+  }
+
+  function dragScroll(now) {
+    const { box, x, y } = drag;
+    drag.frame = requestAnimationFrame(dragScroll);
+    const elapsed = Math.min(now - drag.time, 50);
+    drag.time = now;
+    if (Math.abs(box.scrollLeft - drag.left) >= 1) drag.theirs = now;
+    drag.left = box.scrollLeft;
+    const selection = getSelection();
+    const edges = box.getBoundingClientRect();
+    if (now - drag.theirs < 200 || selection.isCollapsed || y < edges.top || y > edges.bottom) return;
+
+    // How far into the strip along an edge: 0 to 1, and up to 3 beyond it.
+    // Only toward an edge the pointer has moved to, so that a selection can
+    // start near one.
+    const right = x > drag.min + 4 ? (x - (edges.right - EDGE_PX)) / EDGE_PX : 0;
+    const left = x < drag.max - 4 ? (edges.left + EDGE_PX - x) / EDGE_PX : 0;
+    const depth = Math.min(Math.max(right, left), 3);
+    if (depth <= 0) return;
+    const step = (80 + 520 * depth) * elapsed / 1000;
+    box.scrollLeft += right > left ? Math.max(step, 1) : -Math.max(step, 1);
+    if (box.scrollLeft === drag.left) return;
+    drag.left = box.scrollLeft;
+
+    // The pointer may be still, so take the selection along.
+    const at = caretAt(Math.min(Math.max(x, edges.left + 2), edges.right - 2), y);
+    if (at && box.contains(at.node)) selection.extend(at.node, at.offset);
+  }
+
+  function caretAt(x, y) {
+    if (document.caretPositionFromPoint) {
+      const p = document.caretPositionFromPoint(x, y);
+      return p && { node: p.offsetNode, offset: p.offset };
+    }
+    const r = document.caretRangeFromPoint(x, y);
+    return r && { node: r.startContainer, offset: r.startOffset };
+  }
+
   function onKey(event) {
     // On Windows the web view has the keyboard, so the menu's shortcuts are
     // handled here. Elsewhere the native menu handles them.
@@ -604,6 +681,12 @@ window.MathJax = {
     document.addEventListener('keydown', onHistoryKey);
     document.addEventListener('mousedown', onMouseButton);
     document.addEventListener('mouseup', onMouseButton);
+    document.addEventListener('mousedown', onDragStart, true);
+    document.addEventListener('selectstart', onSelectStart);
+    document.addEventListener('mousemove', onDragMove);
+    document.addEventListener('mouseup', endDragScroll);
+    document.addEventListener('dragstart', endDragScroll);
+    window.addEventListener('blur', endDragScroll);
     document.addEventListener('auxclick', (e) => { if (e.button === 3 || e.button === 4) e.preventDefault(); });
     const back = document.getElementById('nav-back');
     const forward = document.getElementById('nav-forward');
