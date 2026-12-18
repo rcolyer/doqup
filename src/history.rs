@@ -7,8 +7,31 @@
 
 use std::path::PathBuf;
 
+use serde::{Deserialize, Serialize};
+
 /// How many steps are kept; older ones are dropped.
 const LIMIT: usize = 200;
+
+/// Where a view is scrolled to. `y` is exact while the text keeps its
+/// width; once the window or zoom changes the text flows differently, and
+/// the place is found again from the block at the top of the view (`block`,
+/// counting the document's top level blocks from 0) and how far down it was
+/// (`offset`, as a share of its height).
+#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Position {
+    pub y: f64,
+    /// The width of the text, in CSS pixels, when `y` was taken.
+    pub width: Option<f64>,
+    pub block: Option<usize>,
+    pub offset: f64,
+}
+
+impl Position {
+    pub fn top() -> Position {
+        Position::default()
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -21,7 +44,7 @@ pub struct Entry {
     /// What the history menus show.
     pub label: String,
     /// Where the view was last scrolled to on this step.
-    pub scroll: f64,
+    pub scroll: Position,
 }
 
 #[derive(Debug, Default)]
@@ -44,7 +67,7 @@ impl History {
         }
         self.next_id += 1;
         let id = self.next_id;
-        self.entries.push(Entry { id, path, anchor, label, scroll: 0.0 });
+        self.entries.push(Entry { id, path, anchor, label, scroll: Position::top() });
         if self.entries.len() > LIMIT {
             self.entries.remove(0);
         }
@@ -82,8 +105,35 @@ impl History {
         self.go_to(self.index + 1)
     }
 
+    /// Puts `steps` in place of the whole history, with step `index` the
+    /// current one; each gets a new id. Returns the current step's id.
+    pub fn replace(&mut self, steps: Vec<(PathBuf, Option<String>, String, Position)>, index: usize) -> Option<u64> {
+        self.entries = steps
+            .into_iter()
+            .map(|(path, anchor, label, scroll)| {
+                self.next_id += 1;
+                Entry { id: self.next_id, path, anchor, label, scroll }
+            })
+            .collect();
+        if self.entries.len() > LIMIT {
+            let extra = self.entries.len() - LIMIT;
+            self.entries.drain(..extra.min(index));
+            self.entries.truncate(LIMIT);
+            self.index = index - extra.min(index);
+        } else {
+            self.index = index;
+        }
+        self.index = self.index.min(self.entries.len().saturating_sub(1));
+        self.current().map(|e| e.id)
+    }
+
+    /// Every step, oldest first, and the index of the current one.
+    pub fn steps(&self) -> (&[Entry], usize) {
+        (&self.entries, self.index)
+    }
+
     /// Records the scroll position of the step with this id.
-    pub fn set_scroll(&mut self, id: u64, scroll: f64) {
+    pub fn set_scroll(&mut self, id: u64, scroll: Position) {
         if let Some(e) = self.entries.iter_mut().find(|e| e.id == id) {
             e.scroll = scroll;
         }
@@ -179,10 +229,28 @@ mod tests {
         let a = h.current().unwrap().id;
         let b = h.visit(PathBuf::from("b"), None, "b".into());
         // A report for `a` that arrives after the move to `b`.
-        h.set_scroll(a, 1200.0);
-        h.set_scroll(b, 40.0);
-        assert_eq!(h.current().unwrap().scroll, 40.0);
-        assert_eq!(h.back().unwrap().scroll, 1200.0);
+        let at = |y| Position { y, ..Position::top() };
+        h.set_scroll(a, at(1200.0));
+        h.set_scroll(b, at(40.0));
+        assert_eq!(h.current().unwrap().scroll.y, 40.0);
+        assert_eq!(h.back().unwrap().scroll.y, 1200.0);
+    }
+
+    #[test]
+    fn replace_puts_a_whole_history_in_place() {
+        let mut h = h(&["a", "b"]);
+        let old = h.current().unwrap().id;
+        let step = |s: &str| (PathBuf::from(s), None, s.to_string(), Position::top());
+        let id = h.replace(vec![step("x"), step("y"), step("z")], 1).unwrap();
+        assert_eq!(h.current().unwrap().label, "y");
+        assert_ne!(id, old);
+        assert_eq!(labels(h.back_list()), ["x"]);
+        assert_eq!(labels(h.forward_list()), ["z"]);
+        // Too long: the steps furthest from the current one go.
+        let many: Vec<_> = (0..LIMIT + 10).map(|i| step(&i.to_string())).collect();
+        h.replace(many, LIMIT + 5);
+        assert_eq!(h.current().unwrap().label, (LIMIT + 5).to_string());
+        assert_eq!(h.steps().0.len(), LIMIT);
     }
 
     #[test]

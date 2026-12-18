@@ -28,10 +28,74 @@ window.MathJax = {
   let scrollTimer = null;
   let historyState = { back: [], forward: [] };
 
+  // How far the view is scrolled. Not scrollY, which is rounded: when
+  // zoomed, a CSS pixel is not a whole number of screen pixels.
+  function scrolledTo() {
+    return Math.max(0, -document.documentElement.getBoundingClientRect().top);
+  }
+
+  // Scrolls to `y` as closely as the screen's pixels allow. The web view
+  // rounds a zoomed offset down to a screen pixel, so a view put back where
+  // it was would creep up a pixel each time.
+  function scrollExactly(y) {
+    window.scrollTo(0, y);
+    const short = y - scrolledTo();
+    if (Math.abs(short) < 0.01) return;
+    window.scrollTo(0, y + short);
+    if (Math.abs(y - scrolledTo()) > Math.abs(short)) window.scrollTo(0, y);
+  }
+
+  // Where the view is: the exact scroll offset, and the text's width then.
+  // While the width is the same the offset is exact; once the text flows
+  // differently (another window size or zoom) the place is found again from
+  // the top level block at the top of the view and how far down it was.
+  function position() {
+    const content = document.getElementById('content');
+    const y = scrolledTo();
+    const pos = { y, width: content.clientWidth, block: null, offset: 0 };
+    const blocks = content.children;
+    // The first block whose bottom is below the top of the view.
+    let lo = 0, hi = blocks.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (blocks[mid].getBoundingClientRect().bottom <= 0) lo = mid + 1;
+      else hi = mid;
+    }
+    if (lo < blocks.length) {
+      const r = blocks[lo].getBoundingClientRect();
+      pos.block = lo;
+      pos.offset = r.height > 0 ? -r.top / r.height : 0;
+    }
+    return pos;
+  }
+
+  // The scroll offset for a position from position(), or a plain number.
+  function offsetFor(pos) {
+    if (typeof pos === 'number') return pos;
+    if (!pos) return 0;
+    const content = document.getElementById('content');
+    const y = Number(pos.y) || 0;
+    // The top stays the top, however the text flows.
+    if (y <= 0) return 0;
+    if (pos.width == null || pos.block == null || Math.abs(content.clientWidth - pos.width) < 1) return y;
+    const el = content.children[pos.block];
+    if (!el) return y;
+    const r = el.getBoundingClientRect();
+    return r.top + window.scrollY + (Number(pos.offset) || 0) * r.height;
+  }
+
   function reportScroll() {
     clearTimeout(scrollTimer);
     scrollTimer = null;
-    if (currentNav !== null) send({ cmd: 'scroll', nav: currentNav, y: window.scrollY });
+    if (currentNav !== null) send({ cmd: 'scroll', nav: currentNav, pos: position() });
+  }
+
+  // For a bookmark: where the view is right now. `id` names the bookmark to
+  // update; null adds one.
+  function capture(id) {
+    clearTimeout(scrollTimer);
+    scrollTimer = null;
+    send({ cmd: 'bookmark', id, nav: currentNav, pos: position() });
   }
 
   function onScroll() {
@@ -51,11 +115,11 @@ window.MathJax = {
   }
 
   // Back or forward within the same document: just move the view.
-  function restore(nav, y) {
+  function restore(nav, pos) {
     flushScroll();
     held = null;
     currentNav = nav;
-    window.scrollTo(0, y);
+    scrollExactly(offsetFor(pos));
     reportScroll();
   }
 
@@ -140,7 +204,8 @@ window.MathJax = {
     flushScroll();
     held = null;
     currentNav = payload.nav ?? null;
-    const scroll = payload.keepScroll ? window.scrollY : (payload.scrollTo ?? 0);
+    const kept = scrolledTo();
+    const scroll = () => (payload.keepScroll ? kept : offsetFor(payload.scrollTo));
     // No html: the page was served with the document already in it.
     if (payload.html != null) content.innerHTML = payload.html;
     document.getElementById('doc-name').textContent = payload.name || '';
@@ -149,10 +214,10 @@ window.MathJax = {
     const heading = content.querySelector('#title-block-header .title, h1');
     document.title = (heading && heading.textContent.trim()) || payload.name || 'doqup';
     markBlockSizes(content);
-    window.scrollTo(0, scroll);
+    scrollExactly(scroll());
     await typesetMath(content, gen);
     if (gen !== generation) return;
-    window.scrollTo(0, scroll);
+    scrollExactly(scroll());
     if (payload.anchor) {
       const target = document.getElementById(payload.anchor);
       if (target) {
@@ -645,7 +710,7 @@ window.MathJax = {
     if (!event.ctrlKey || event.altKey) return;
     const key = event.key.toLowerCase();
     const map = {
-      'o': 'open', 'r': 'reload', 'e': 'edit', ',': 'preferences', 'p': 'print', 'q': 'quit',
+      'o': 'open', 'r': 'reload', 'e': 'edit', ',': 'preferences', 'p': 'print', 'q': 'quit', 'd': 'bookmark_add',
       '=': 'zoom_in', '+': 'zoom_in', '-': 'zoom_out', '0': 'zoom_reset',
     };
     const toggles = { 'g': 'opt-gfm', 'd': 'opt-pandoc', 'x': 'opt-extra' };
@@ -736,7 +801,7 @@ window.MathJax = {
       if (heading) document.title = heading.textContent.trim();
       const target = content.dataset.anchor && document.getElementById(content.dataset.anchor);
       if (target) target.scrollIntoView();
-      else if (content.dataset.scroll) window.scrollTo(0, Number(content.dataset.scroll));
+      else if (content.dataset.scroll) scrollExactly(offsetFor(JSON.parse(content.dataset.scroll)));
     }
     send({ cmd: 'ready', prefilled });
   });
@@ -745,5 +810,5 @@ window.MathJax = {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
 
-  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, showEditorDialog, toast };
+  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, capture, showEditorDialog, toast };
 })();

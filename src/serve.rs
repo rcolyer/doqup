@@ -63,7 +63,7 @@ pub struct PageDoc {
     pub html: String,
     /// The `#target` or scroll position to show it at.
     pub anchor: Option<String>,
-    pub scroll: Option<f64>,
+    pub scroll: Option<crate::history::Position>,
 }
 
 const WELCOME: &str = "<div class=\"welcome\">\n  <h1>{{LOGO}}</h1>\n  \
@@ -113,8 +113,9 @@ fn index_html(page: &Page) -> String {
         if let Some(a) = &d.anchor {
             view.push_str(&format!(" data-anchor=\"{}\"", escape_attr(a)));
         }
-        if let Some(y) = d.scroll {
-            view.push_str(&format!(" data-scroll=\"{y}\""));
+        if let Some(pos) = &d.scroll {
+            let json = serde_json::to_string(pos).expect("position serializes");
+            view.push_str(&format!(" data-scroll=\"{}\"", escape_attr(&json)));
         }
     }
     // One pass, so text from the document is never taken for a placeholder.

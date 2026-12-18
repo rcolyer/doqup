@@ -3,6 +3,7 @@
 
 #[cfg(target_os = "linux")]
 mod about;
+mod bookmarks;
 mod dialogs;
 mod editor;
 mod highlight;
@@ -28,7 +29,8 @@ use tao::event_loop::{ControlFlow, EventLoopBuilder, EventLoopProxy};
 use tao::window::{Theme, Window, WindowBuilder};
 use wry::{DragDropEvent, WebView, WebViewBuilder};
 
-use crate::history::History;
+use crate::bookmarks::{Bookmark, Bookmarks, Step};
+use crate::history::{History, Position};
 use crate::menu::AppMenu;
 use crate::render::Flavor;
 use crate::settings::{Settings, WindowState};
@@ -56,6 +58,8 @@ pub enum UserEvent {
     /// "Open Link in New Window" in the link's menu.
     NewWindow(String),
     FileChanged,
+    /// `bookmarks.json` changed, here or in another doqup.
+    BookmarksChanged,
     Dropped(PathBuf),
     ExportDone(PathBuf, Result<(), String>),
     /// Shows the window even if the page never reported ready.
@@ -68,7 +72,7 @@ struct PageState {
     flavor: Flavor,
     doc: Option<PathBuf>,
     anchor: Option<String>,
-    scroll: Option<f64>,
+    scroll: Option<Position>,
 }
 
 #[derive(Debug, Default)]
@@ -162,8 +166,16 @@ enum Ipc {
     /// Where history step `nav` is scrolled to.
     Scroll {
         nav: u64,
-        y: f64,
+        pos: Position,
     },
+    /// The page's answer to `doqup.capture`: where it is scrolled to, for
+    /// a new bookmark or (`id`) to update one.
+    Bookmark {
+        id: Option<u64>,
+        nav: Option<u64>,
+        pos: Position,
+    },
+    BookmarkAdd,
     Back,
     Forward,
     GoTo {
@@ -178,8 +190,8 @@ enum View {
     Keep,
     /// The top, or a `#target`.
     Target(Option<String>),
-    /// A scroll position (back and forward).
-    Scroll(f64),
+    /// A scroll position (back and forward, bookmarks).
+    Scroll(Position),
 }
 
 struct App {
@@ -323,8 +335,8 @@ impl App {
         if same_page && self.ready {
             match view {
                 // Same document: move the view, no need to render again.
-                View::Scroll(y) if same_doc => {
-                    self.js(&format!("doqup.restore({}, {y})", entry.id));
+                View::Scroll(pos) if same_doc => {
+                    self.js(&format!("doqup.restore({}, {})", entry.id, serde_json::to_string(&pos).unwrap()));
                     self.sync_history();
                 }
                 view => self.push(view),
@@ -347,7 +359,7 @@ impl App {
         page.doc = self.doc.clone();
         (page.anchor, page.scroll) = match view {
             View::Target(a) => (a.clone(), None),
-            View::Scroll(y) => (None, Some(*y)),
+            View::Scroll(pos) => (None, Some(*pos)),
             View::Keep => (None, None),
         };
     }
@@ -372,7 +384,7 @@ impl App {
         let (keep, anchor, scroll) = match view {
             View::Keep => (true, None, None),
             View::Target(a) => (false, a, None),
-            View::Scroll(y) => (false, None, Some(y)),
+            View::Scroll(pos) => (false, None, Some(pos)),
         };
         let payload = serde_json::json!({
             "html": html,
@@ -411,6 +423,12 @@ impl App {
     }
 
     fn set_flavor(&mut self, flavor: Flavor) {
+        self.apply_flavor(flavor);
+        self.push(View::Keep);
+    }
+
+    /// Sets the checkboxes, for the next render.
+    fn apply_flavor(&mut self, flavor: Flavor) {
         self.flavor = flavor;
         self.menu.gfm.set_checked(flavor.gfm);
         self.menu.pandoc.set_checked(flavor.pandoc);
@@ -419,7 +437,6 @@ impl App {
         self.settings.pandoc = flavor.pandoc;
         self.settings.extra = flavor.extra;
         self.save_settings();
-        self.push(View::Keep);
     }
 
     /// Opens the document in the chosen editor.
@@ -571,6 +588,135 @@ impl App {
         }
     }
 
+    /// Reads `bookmarks.json`, reporting a file that cannot be read.
+    fn load_bookmarks(&self) -> Option<Bookmarks> {
+        let path = Bookmarks::path()?;
+        match Bookmarks::load_from(&path) {
+            Ok(b) => Some(b),
+            Err(e) => {
+                self.toast(&format!("Bookmarks: {e}"), true);
+                None
+            }
+        }
+    }
+
+    /// Lists the bookmarks in the menu as they are in the file now.
+    fn show_bookmarks(&mut self) {
+        if self.batch {
+            return;
+        }
+        let Some(path) = Bookmarks::path() else { return };
+        let list = match Bookmarks::load_from(&path) {
+            Ok(b) => b,
+            // Keep the menu as it was until the file is fixed.
+            Err(e) => return eprintln!("doqup: bookmarks: {e}"),
+        };
+        let homes = bookmarks::homes();
+        let max = menu::bookmark_label_width(&self.window);
+        let width = |text: &str| menu::text_width(&self.window, text);
+        let items: Vec<(u64, String)> = list
+            .bookmarks
+            .iter()
+            .map(|b| (b.id, bookmarks::fit(&bookmarks::label(&b.current.file, &homes), max, width)))
+            .collect();
+        self.menu.set_bookmarks(&items);
+    }
+
+    /// The browsing state now, as a bookmark.
+    fn bookmark_now(&self) -> Option<Bookmark> {
+        let (entries, index) = self.history.steps();
+        let step = |e: &history::Entry| Step {
+            file: e.path.clone(),
+            anchor: e.anchor.clone(),
+            label: e.label.clone(),
+            scroll: e.scroll,
+            ..Default::default()
+        };
+        Some(Bookmark {
+            current: step(entries.get(index)?),
+            back: entries[..index].iter().map(step).collect(),
+            forward: entries[index + 1..].iter().map(step).collect(),
+            gfm: self.flavor.gfm,
+            pandoc: self.flavor.pandoc,
+            extra: self.flavor.extra,
+            zoom: self.zoom,
+            ..Default::default()
+        })
+    }
+
+    /// Asks the page exactly where it is scrolled to, then adds a bookmark,
+    /// or with `id` updates that one (see `save_bookmark`).
+    fn capture_bookmark(&mut self, id: Option<u64>) {
+        if self.history.current().is_none() {
+            return self.toast("Open a document to bookmark first", false);
+        }
+        if self.ready {
+            self.js(&format!("doqup.capture({})", serde_json::to_string(&id).unwrap()));
+        } else {
+            self.save_bookmark(id);
+        }
+    }
+
+    fn save_bookmark(&mut self, id: Option<u64>) {
+        let (Some(bookmark), Some(path)) = (self.bookmark_now(), Bookmarks::path()) else { return };
+        let Some(mut list) = self.load_bookmarks() else { return };
+        let name = bookmarks::label(&bookmark.current.file, &bookmarks::homes());
+        let name = format!("{}{}", name.fixed, name.path);
+        let done = match id {
+            None => {
+                list.add(bookmark);
+                format!("Bookmarked {name}")
+            }
+            Some(id) if list.update(id, bookmark) => format!("Updated the bookmark to {name}"),
+            Some(_) => return self.toast("That bookmark is gone", true),
+        };
+        match list.save_to(&path) {
+            Ok(()) => self.toast(&done, false),
+            Err(e) => self.toast(&format!("Cannot save bookmarks to {}: {e}", path.display()), true),
+        }
+        self.show_bookmarks();
+    }
+
+    fn delete_bookmark(&mut self, id: u64) {
+        let Some(path) = Bookmarks::path() else { return };
+        let Some(mut list) = self.load_bookmarks() else { return };
+        let Some(gone) = list.delete(id) else { return self.toast("That bookmark is gone", true) };
+        let name = bookmarks::label(&gone.current.file, &bookmarks::homes());
+        match list.save_to(&path) {
+            Ok(()) => self.toast(&format!("Deleted the bookmark of {}{}", name.fixed, name.path), false),
+            Err(e) => self.toast(&format!("Cannot save bookmarks to {}: {e}", path.display()), true),
+        }
+        self.show_bookmarks();
+    }
+
+    /// Returns to a bookmark's browsing state: its checkboxes, zoom, back
+    /// and forward history, document and scroll position.
+    fn open_bookmark(&mut self, id: u64) {
+        let Some(list) = self.load_bookmarks() else { return };
+        let Some(bm) = list.get(id) else { return self.toast("That bookmark is gone", true) };
+        let file = std::path::absolute(&bm.current.file).unwrap_or(bm.current.file.clone());
+        if !file.is_file() {
+            return self.toast(&format!("Not found: {}", file.display()), true);
+        }
+        let rerender = bm.flavor() != self.flavor;
+        if rerender {
+            self.apply_flavor(bm.flavor());
+        }
+        self.zoom = bm.zoom();
+        let _ = self.webview.zoom(self.zoom);
+        let steps = bm.back.iter().chain(std::iter::once(&bm.current)).chain(&bm.forward).map(|s| {
+            let path = std::path::absolute(&s.file).unwrap_or(s.file.clone());
+            let label = if s.label.is_empty() { step_label(&path, s.anchor.as_deref()) } else { s.label.clone() };
+            (path, s.anchor.clone(), label, s.scroll)
+        });
+        self.history.replace(steps.collect(), bm.back.len());
+        if rerender {
+            // Not the document on show, so it is rendered again.
+            self.doc = None;
+        }
+        self.show_current(View::Scroll(bm.current.scroll));
+    }
+
     fn zoom(&mut self, factor: Option<f64>) {
         self.zoom = match factor {
             Some(f) => (self.zoom * f).clamp(0.3, 4.0),
@@ -580,7 +726,16 @@ impl App {
     }
 
     fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
+        let id = |prefix: &str| cmd.strip_prefix(prefix).and_then(|id| id.parse::<u64>().ok());
+        if let Some(id) = id(menu::BOOKMARK_OPEN) {
+            return self.open_bookmark(id);
+        } else if let Some(id) = id(menu::BOOKMARK_UPDATE) {
+            return self.capture_bookmark(Some(id));
+        } else if let Some(id) = id(menu::BOOKMARK_DELETE) {
+            return self.delete_bookmark(id);
+        }
         match cmd {
+            menu::BOOKMARK_ADD => self.capture_bookmark(None),
             menu::OPEN => self.open_dialog(),
             menu::RELOAD => self.push(View::Keep),
             menu::EDIT => {
@@ -660,7 +815,14 @@ impl App {
                     self.sync_history();
                 }
             }
-            Ipc::Scroll { nav, y } => self.history.set_scroll(nav, y),
+            Ipc::Scroll { nav, pos } => self.history.set_scroll(nav, pos),
+            Ipc::Bookmark { id, nav, pos } => {
+                if let Some(nav) = nav {
+                    self.history.set_scroll(nav, pos);
+                }
+                self.save_bookmark(id);
+            }
+            Ipc::BookmarkAdd => self.command(menu::BOOKMARK_ADD, control_flow),
             Ipc::Back => self.go(History::back),
             Ipc::Forward => self.go(History::forward),
             Ipc::GoTo { index } => self.go(|h| h.go_to(index)),
@@ -769,6 +931,26 @@ fn spawn_watcher(watched: Arc<Mutex<Option<PathBuf>>>, proxy: EventLoopProxy<Use
                     }
                 }
                 _ => last = Some((path, now)),
+            }
+        }
+    });
+}
+
+/// Reports changes to `bookmarks.json`, so that each doqup's menu lists
+/// the bookmarks made in any of them.
+fn spawn_bookmark_watcher(proxy: EventLoopProxy<UserEvent>) {
+    let Some(path) = Bookmarks::path() else { return };
+    std::thread::spawn(move || {
+        let stamp = || std::fs::metadata(&path).ok().map(|m| (m.modified().ok(), m.len()));
+        let mut last = stamp();
+        loop {
+            std::thread::sleep(Duration::from_secs(1));
+            let now = stamp();
+            if now != last {
+                last = now;
+                if proxy.send_event(UserEvent::BookmarksChanged).is_err() {
+                    return;
+                }
             }
         }
     });
@@ -960,6 +1142,10 @@ fn main() {
         app.pending_view = Some(View::Target(cli.section));
         app.set_title();
     }
+    if !batch {
+        app.show_bookmarks();
+        spawn_bookmark_watcher(app.proxy.clone());
+    }
     if let Some(out) = cli.pdf {
         app.pending_export = Some(std::path::absolute(&out).unwrap_or(out));
     }
@@ -985,6 +1171,7 @@ fn main() {
             Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
             Event::UserEvent(UserEvent::NewWindow(url)) => app.open_in_new_window(&url),
             Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
+            Event::UserEvent(UserEvent::BookmarksChanged) => app.show_bookmarks(),
             Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
             Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),

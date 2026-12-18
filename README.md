@@ -35,6 +35,13 @@ These show [`examples/code.md`](examples/code.md) and
   to where each was scrolled; right-click either one for its list of steps.
 - **Open Link in New Window**, in a link's right-click menu, opens a Markdown document in a
   second window, at the section the link names.
+- **Bookmarks** (Ctrl+D to add) save the whole browsing state: the document and exactly
+  where it is scrolled to, the back and forward history, the three toggles and the zoom.
+  Choosing one returns to all of it. Update and Delete each open a list of the bookmarks;
+  Update replaces the one you pick with where you are now. A bookmark is named by its
+  git repository (`doqup: examples/sample.md`), else by home folder (`~/notes/a.md`,
+  `~ann/a.md`), else by its full path, shortened on the left to keep the menu within a
+  third of the screen.
 - **Edit md** opens the document in your editor; doqup shows your changes each time you
   save. The first time, it offers the editors it finds (GVim, Vim in your terminal, VS
   Code, Sublime Text, Typora, Notepad++, …) or takes a command line of your own, with `%s`
@@ -48,6 +55,11 @@ doqup remembers the window size (and whether it was maximized), the GitHub Flavo
 Pandoc and Extra toggles, Dark Mode once you have set it, and your editor, in `settings.json` in
 `~/.config/doqup` on Linux, `~/Library/Application Support/doqup` on macOS, or
 `%APPDATA%\doqup` on Windows. Delete the file to go back to the defaults.
+
+Bookmarks are kept beside it, in `bookmarks.json`, which you may read and edit. A field
+missing from a bookmark takes its default, so bookmarks from older versions keep working,
+and fields from newer versions are kept. Every open doqup window lists changes to the
+file within a second. A file doqup cannot read is left alone and reported.
 
 ## Usage
 
@@ -73,6 +85,7 @@ the documents in the screenshots above.
 | Open                        | Ctrl+O                 |
 | Reload                      | Ctrl+R                 |
 | Edit md                     | Ctrl+E                 |
+| Add bookmark                | Ctrl+D                 |
 | Preferences                 | Ctrl+,                 |
 | Print                       | Ctrl+P                 |
 | Export PDF                  | Ctrl+Shift+E           |
@@ -132,6 +145,7 @@ The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
 | Settings kept between launches | `src/settings.rs` |
 | Finding and running editors | `src/editor.rs` |
 | Back and forward history | `src/history.rs` |
+| Bookmarks | `src/bookmarks.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |

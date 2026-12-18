@@ -24,6 +24,11 @@ pub const DARK: &str = "dark";
 pub const ZOOM_IN: &str = "zoom_in";
 pub const ZOOM_OUT: &str = "zoom_out";
 pub const ZOOM_RESET: &str = "zoom_reset";
+pub const BOOKMARK_ADD: &str = "bookmark_add";
+/// Followed by a bookmark's id.
+pub const BOOKMARK_OPEN: &str = "bookmark_open:";
+pub const BOOKMARK_UPDATE: &str = "bookmark_update:";
+pub const BOOKMARK_DELETE: &str = "bookmark_delete:";
 
 pub struct AppMenu {
     menu: Menu,
@@ -31,7 +36,14 @@ pub struct AppMenu {
     pub pandoc: CheckMenuItem,
     pub extra: CheckMenuItem,
     pub dark: CheckMenuItem,
+    bookmarks: Submenu,
+    update: Submenu,
+    delete: Submenu,
 }
+
+/// The fixed items at the top of the Bookmarks menu: Add, Update, Delete
+/// and a separator. The bookmarks follow.
+const BOOKMARKS_FIXED: usize = 4;
 
 fn accel(s: &str) -> Option<Accelerator> {
     s.parse().ok()
@@ -145,12 +157,44 @@ impl AppMenu {
             ],
         )
         .unwrap();
-        menu.append_items(&[&file, &edit, &view]).unwrap();
+        let update = Submenu::new("&Update", false);
+        let delete = Submenu::new("&Delete", false);
+        let bookmarks = Submenu::with_items(
+            "&Bookmarks",
+            true,
+            &[&MenuItem::with_id(BOOKMARK_ADD, "&Add", true, accel("CmdOrCtrl+D")), &update, &delete, &sep()],
+        )
+        .unwrap();
+        menu.append_items(&[&file, &edit, &bookmarks, &view]).unwrap();
 
         #[cfg(not(target_os = "macos"))]
         menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
 
-        AppMenu { menu, gfm, pandoc, extra, dark: dark_item }
+        AppMenu { menu, gfm, pandoc, extra, dark: dark_item, bookmarks, update, delete }
+    }
+
+    /// Lists `bookmarks` (id, label) in the Bookmarks menu and in its
+    /// Update and Delete menus.
+    pub fn set_bookmarks(&self, bookmarks: &[(u64, String)]) {
+        while self.bookmarks.items().len() > BOOKMARKS_FIXED {
+            self.bookmarks.remove_at(BOOKMARKS_FIXED);
+        }
+        for menu in [&self.update, &self.delete] {
+            while menu.remove_at(0).is_some() {}
+            menu.set_enabled(!bookmarks.is_empty());
+        }
+        if bookmarks.is_empty() {
+            let _ = self.bookmarks.append(&MenuItem::new("No bookmarks", false, None));
+        }
+        for (id, label) in bookmarks {
+            // A label is a file name, not a mnemonic.
+            let label = label.replace('&', "&&");
+            for (menu, cmd) in
+                [(&self.bookmarks, BOOKMARK_OPEN), (&self.update, BOOKMARK_UPDATE), (&self.delete, BOOKMARK_DELETE)]
+            {
+                let _ = menu.append(&MenuItem::with_id(format!("{cmd}{id}"), &label, true, None));
+            }
+        }
     }
 
     pub fn attach(&self, window: &Window) {
@@ -170,6 +214,76 @@ impl AppMenu {
             self.menu.init_for_nsapp();
         }
     }
+}
+
+/// How much wider than its label a menu is: its border, an item's padding,
+/// and room for the arrow of a submenu. Menus also give every item room
+/// for the widest shortcut in them, Add's.
+const MENU_CHROME: f64 = 72.0;
+const ADD_SHORTCUT: &str = if cfg!(target_os = "macos") { "⌘D" } else { "Ctrl+D" };
+
+/// The widest a bookmark's label may be, in logical pixels, so that a menu
+/// listing it is at most a third of the screen's width.
+pub fn bookmark_label_width(window: &Window) -> f64 {
+    let screen = window
+        .current_monitor()
+        .or_else(|| window.primary_monitor())
+        .map(|m| m.size().to_logical::<f64>(m.scale_factor()).width)
+        .unwrap_or(1920.0);
+    (screen / 3.0 - MENU_CHROME - text_width(window, ADD_SHORTCUT)).max(120.0)
+}
+
+/// The width of `text` in the menu font, in logical pixels.
+#[cfg(target_os = "linux")]
+pub fn text_width(window: &Window, text: &str) -> f64 {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+    // GTK menus use the window's font.
+    let layout = window.gtk_window().create_pango_layout(Some(text));
+    layout.pixel_size().0 as f64
+}
+
+#[cfg(target_os = "windows")]
+pub fn text_width(window: &Window, text: &str) -> f64 {
+    use windows::Win32::Graphics::Gdi::{
+        CreateFontIndirectW, DeleteObject, GetDC, GetTextExtentPoint32W, HGDIOBJ, ReleaseDC, SelectObject,
+    };
+    use windows::Win32::UI::WindowsAndMessaging::{
+        NONCLIENTMETRICSW, SPI_GETNONCLIENTMETRICS, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS, SystemParametersInfoW,
+    };
+    let estimate = text.chars().count() as f64 * 7.0;
+    let mut metrics = NONCLIENTMETRICSW { cbSize: size_of::<NONCLIENTMETRICSW>() as u32, ..Default::default() };
+    let wide: Vec<u16> = text.encode_utf16().collect();
+    // SAFETY: plain GDI calls on objects made and released here.
+    unsafe {
+        if SystemParametersInfoW(
+            SPI_GETNONCLIENTMETRICS,
+            metrics.cbSize,
+            Some(&mut metrics as *mut _ as *mut _),
+            SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS(0),
+        )
+        .is_err()
+        {
+            return estimate;
+        }
+        let font = CreateFontIndirectW(&metrics.lfMenuFont);
+        let dc = GetDC(None);
+        let old = SelectObject(dc, HGDIOBJ(font.0));
+        let mut size = Default::default();
+        let ok = GetTextExtentPoint32W(dc, &wide, &mut size).as_bool();
+        SelectObject(dc, old);
+        let _ = DeleteObject(HGDIOBJ(font.0));
+        ReleaseDC(None, dc);
+        // The font is sized for the system's scale.
+        if ok { size.cx as f64 / window.scale_factor() } else { estimate }
+    }
+}
+
+/// macOS menus use the 14 point system font, whose characters average
+/// about 7.5 points wide in a path.
+#[cfg(target_os = "macos")]
+pub fn text_width(_window: &Window, text: &str) -> f64 {
+    text.chars().count() as f64 * 7.5
 }
 
 /// Gives the Linux menu bar dark colours, matching the toolbar, while doqup
