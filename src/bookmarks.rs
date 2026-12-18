@@ -80,12 +80,124 @@ impl Bookmark {
     }
 }
 
+/// A folder of bookmarks, and of other folders.
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+pub struct Folder {
+    #[serde(default)]
+    pub id: u64,
+    /// Its name; the field that tells a folder from a bookmark.
+    pub folder: String,
+    #[serde(default)]
+    pub items: Vec<Item>,
+    #[serde(flatten)]
+    pub other: Map<String, Value>,
+}
+
+/// An entry of the list: a bookmark or a folder.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(untagged)]
+pub enum Item {
+    // Tried first: an entry with a "folder" name is a folder; anything else
+    // is a bookmark.
+    Folder(Folder),
+    Bookmark(Bookmark),
+}
+
+impl Item {
+    pub fn id(&self) -> u64 {
+        match self {
+            Item::Folder(f) => f.id,
+            Item::Bookmark(b) => b.id,
+        }
+    }
+
+    fn set_id(&mut self, id: u64) {
+        match self {
+            Item::Folder(f) => f.id = id,
+            Item::Bookmark(b) => b.id = id,
+        }
+    }
+}
+
+/// Where `Bookmarks::move_item` puts an entry, next to another one.
+#[derive(Debug, Clone, Copy, PartialEq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Place {
+    Before,
+    After,
+    /// At the end of a folder.
+    Into,
+}
+
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Bookmarks {
-    pub bookmarks: Vec<Bookmark>,
+    /// Bookmarks and folders, in menu order.
+    pub bookmarks: Vec<Item>,
     #[serde(flatten)]
     pub other: Map<String, Value>,
+}
+
+/// Every bookmark in `items` and in the folders within it, in menu order.
+fn walk<'a>(items: &'a [Item], out: &mut Vec<&'a Bookmark>) {
+    for item in items {
+        match item {
+            Item::Folder(f) => walk(&f.items, out),
+            Item::Bookmark(b) => out.push(b),
+        }
+    }
+}
+
+fn find_mut(items: &mut [Item], id: u64) -> Option<&mut Item> {
+    for item in items {
+        if item.id() == id {
+            return Some(item);
+        }
+        if let Item::Folder(f) = item
+            && let Some(found) = find_mut(&mut f.items, id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn find(items: &[Item], id: u64) -> Option<&Item> {
+    for item in items {
+        if item.id() == id {
+            return Some(item);
+        }
+        if let Item::Folder(f) = item
+            && let Some(found) = find(&f.items, id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+/// The list holding entry `id`, and its index there.
+fn parent_of(items: &mut Vec<Item>, id: u64) -> Option<(&mut Vec<Item>, usize)> {
+    if let Some(i) = items.iter().position(|item| item.id() == id) {
+        return Some((items, i));
+    }
+    for item in items.iter_mut() {
+        if let Item::Folder(f) = item
+            && let Some(found) = parent_of(&mut f.items, id)
+        {
+            return Some(found);
+        }
+    }
+    None
+}
+
+fn all_ids(items: &[Item], out: &mut Vec<u64>) {
+    for item in items {
+        out.push(item.id());
+        if let Item::Folder(f) = item {
+            all_ids(&f.items, out);
+        }
+    }
 }
 
 impl Bookmarks {
@@ -120,31 +232,70 @@ impl Bookmarks {
         std::fs::rename(&tmp, path)
     }
 
-    /// Gives an id to each bookmark without one (added by hand) or with one
-    /// already taken.
-    fn number(&mut self) {
-        let mut seen = std::collections::HashSet::new();
-        let mut next = self.bookmarks.iter().map(|b| b.id).max().unwrap_or(0);
-        for b in &mut self.bookmarks {
-            if b.id == 0 || !seen.insert(b.id) {
-                next += 1;
-                b.id = next;
-                seen.insert(next);
-            }
-        }
+    fn next_id(&self) -> u64 {
+        let mut ids = Vec::new();
+        all_ids(&self.bookmarks, &mut ids);
+        ids.into_iter().max().unwrap_or(0) + 1
     }
 
-    pub fn add(&mut self, mut bookmark: Bookmark) -> u64 {
-        bookmark.id = self.bookmarks.iter().map(|b| b.id).max().unwrap_or(0) + 1;
-        self.bookmarks.push(bookmark);
-        self.bookmarks.last().unwrap().id
+    /// Gives an id to each entry without one (added by hand) or with one
+    /// already taken.
+    fn number(&mut self) {
+        fn go(items: &mut [Item], seen: &mut std::collections::HashSet<u64>, next: &mut u64) {
+            for item in items {
+                if item.id() == 0 || !seen.insert(item.id()) {
+                    *next += 1;
+                    item.set_id(*next);
+                    seen.insert(*next);
+                }
+                if let Item::Folder(f) = item {
+                    go(&mut f.items, seen, next);
+                }
+            }
+        }
+        let mut next = self.next_id() - 1;
+        go(&mut self.bookmarks, &mut Default::default(), &mut next);
+    }
+
+    /// Every bookmark, folders' included, in menu order.
+    pub fn all(&self) -> Vec<&Bookmark> {
+        let mut out = Vec::new();
+        walk(&self.bookmarks, &mut out);
+        out
+    }
+
+    /// Adds a bookmark at the end of folder `folder`, or of the list if
+    /// that is `None` or not a folder. Returns its id.
+    pub fn add_to(&mut self, mut bookmark: Bookmark, folder: Option<u64>) -> u64 {
+        let id = self.next_id();
+        bookmark.id = id;
+        match folder.and_then(|f| find_mut(&mut self.bookmarks, f)) {
+            Some(Item::Folder(f)) => f.items.push(Item::Bookmark(bookmark)),
+            _ => self.bookmarks.push(Item::Bookmark(bookmark)),
+        }
+        id
+    }
+
+    pub fn add(&mut self, bookmark: Bookmark) -> u64 {
+        self.add_to(bookmark, None)
+    }
+
+    /// Adds an empty folder at the end of folder `parent`, or of the list.
+    pub fn add_folder(&mut self, name: &str, parent: Option<u64>) -> u64 {
+        let id = self.next_id();
+        let folder = Item::Folder(Folder { id, folder: name.to_string(), ..Default::default() });
+        match parent.and_then(|p| find_mut(&mut self.bookmarks, p)) {
+            Some(Item::Folder(f)) => f.items.push(folder),
+            _ => self.bookmarks.push(folder),
+        }
+        id
     }
 
     /// Replaces bookmark `id` with `bookmark`, keeping its id, its place in
     /// the list and anything a newer doqup stored in it. False if there is
     /// no such bookmark.
     pub fn update(&mut self, id: u64, mut bookmark: Bookmark) -> bool {
-        let Some(old) = self.bookmarks.iter_mut().find(|b| b.id == id) else { return false };
+        let Some(Item::Bookmark(old)) = find_mut(&mut self.bookmarks, id) else { return false };
         bookmark.id = id;
         for (k, v) in std::mem::take(&mut old.other) {
             bookmark.other.entry(k).or_insert(v);
@@ -153,13 +304,104 @@ impl Bookmarks {
         true
     }
 
-    pub fn delete(&mut self, id: u64) -> Option<Bookmark> {
-        let i = self.bookmarks.iter().position(|b| b.id == id)?;
-        Some(self.bookmarks.remove(i))
+    pub fn get(&self, id: u64) -> Option<&Bookmark> {
+        match find(&self.bookmarks, id)? {
+            Item::Bookmark(b) => Some(b),
+            Item::Folder(_) => None,
+        }
     }
 
-    pub fn get(&self, id: u64) -> Option<&Bookmark> {
-        self.bookmarks.iter().find(|b| b.id == id)
+    pub fn get_mut(&mut self, id: u64) -> Option<&mut Bookmark> {
+        match find_mut(&mut self.bookmarks, id)? {
+            Item::Bookmark(b) => Some(b),
+            Item::Folder(_) => None,
+        }
+    }
+
+    pub fn folder_mut(&mut self, id: u64) -> Option<&mut Folder> {
+        match find_mut(&mut self.bookmarks, id)? {
+            Item::Folder(f) => Some(f),
+            Item::Bookmark(_) => None,
+        }
+    }
+
+    /// Takes bookmark `id` out of the list.
+    pub fn delete(&mut self, id: u64) -> Option<Bookmark> {
+        let (list, i) = parent_of(&mut self.bookmarks, id)?;
+        if !matches!(list[i], Item::Bookmark(_)) {
+            return None;
+        }
+        match list.remove(i) {
+            Item::Bookmark(b) => Some(b),
+            Item::Folder(_) => unreachable!(),
+        }
+    }
+
+    /// Removes folder `id`, putting what it held in its place.
+    pub fn remove_folder(&mut self, id: u64) -> bool {
+        let Some((list, i)) = parent_of(&mut self.bookmarks, id) else { return false };
+        if !matches!(list[i], Item::Folder(_)) {
+            return false;
+        }
+        let Item::Folder(f) = list.remove(i) else { unreachable!() };
+        list.splice(i..i, f.items);
+        true
+    }
+
+    /// Moves entry `id` before or after entry `target`, or into folder
+    /// `target` (`None`: the end of the list). False, and nothing moved, if
+    /// either is missing, or a folder would go into itself.
+    pub fn move_item(&mut self, id: u64, target: Option<u64>, place: Place) -> bool {
+        if target == Some(id) {
+            return false;
+        }
+        // A folder cannot go inside itself.
+        if let (Some(Item::Folder(f)), Some(t)) = (find(&self.bookmarks, id), target)
+            && find(&f.items, t).is_some()
+        {
+            return false;
+        }
+        match target.map(|t| find(&self.bookmarks, t)) {
+            Some(None) => return false,
+            Some(Some(Item::Bookmark(_))) if place == Place::Into => return false,
+            _ => {}
+        }
+        let Some((list, i)) = parent_of(&mut self.bookmarks, id) else { return false };
+        let item = list.remove(i);
+        let Some(t) = target else {
+            self.bookmarks.push(item);
+            return true;
+        };
+        if place == Place::Into {
+            let Some(Item::Folder(f)) = find_mut(&mut self.bookmarks, t) else { unreachable!() };
+            f.items.push(item);
+        } else {
+            let (list, j) = parent_of(&mut self.bookmarks, t).expect("target is in the list");
+            list.insert(if place == Place::After { j + 1 } else { j }, item);
+        }
+        true
+    }
+
+    /// The ids of bookmarks whose document is not there.
+    pub fn missing(&self) -> Vec<u64> {
+        self.all().into_iter().filter(|b| !b.current.file.is_file()).map(|b| b.id).collect()
+    }
+
+    /// Every folder, folders' own included, as (id, names from the top).
+    pub fn folders(&self) -> Vec<(u64, Vec<String>)> {
+        fn go(items: &[Item], path: &[String], out: &mut Vec<(u64, Vec<String>)>) {
+            for item in items {
+                if let Item::Folder(f) = item {
+                    let mut p = path.to_vec();
+                    p.push(f.folder.clone());
+                    out.push((f.id, p.clone()));
+                    go(&f.items, &p, out);
+                }
+            }
+        }
+        let mut out = Vec::new();
+        go(&self.bookmarks, &[], &mut out);
+        out
     }
 }
 
@@ -259,6 +501,23 @@ pub fn fit(label: &Label, max: f64, width: impl Fn(&str) -> f64) -> String {
     cut(lo)
 }
 
+/// `name` as a single line no wider than `max`, as `width` measures text,
+/// cut on the right with "..." if need be.
+pub fn fit_end(name: &str, max: f64, width: impl Fn(&str) -> f64) -> String {
+    let name: String = name.split_whitespace().collect::<Vec<_>>().join(" ");
+    if width(&name) <= max {
+        return name;
+    }
+    let chars: Vec<char> = name.chars().collect();
+    let cut = |keep: usize| format!("{}...", chars[..keep].iter().collect::<String>().trim_end());
+    let (mut lo, mut hi) = (0, chars.len());
+    while lo < hi {
+        let mid = (lo + hi).div_ceil(2);
+        if width(&cut(mid)) <= max { lo = mid } else { hi = mid - 1 }
+    }
+    cut(lo)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -315,7 +574,7 @@ mod tests {
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, text).unwrap();
         let mut b = Bookmarks::load_from(&path).unwrap();
-        let bm = &b.bookmarks[0];
+        let bm = b.all()[0];
         assert_eq!(bm.id, 1);
         assert_eq!(bm.current.scroll.y, 50.0);
         assert_eq!(bm.flavor(), Flavor::default());
@@ -340,7 +599,7 @@ mod tests {
         assert_ne!(one, two);
         assert!(b.update(one, Bookmark { current: step("/3.md", 0.0), ..Default::default() }));
         assert!(!b.update(99, Bookmark::default()));
-        let files: Vec<_> = b.bookmarks.iter().map(|b| b.current.file.clone()).collect();
+        let files: Vec<_> = b.all().iter().map(|b| b.current.file.clone()).collect();
         assert_eq!(files, [PathBuf::from("/3.md"), PathBuf::from("/2.md")]);
         assert_eq!(b.get(one).unwrap().id, one);
         assert_eq!(b.delete(one).unwrap().current.file, PathBuf::from("/3.md"));
@@ -353,8 +612,87 @@ mod tests {
     fn hand_added_bookmarks_get_unique_ids() {
         let mut b: Bookmarks = serde_json::from_str(r#"{"bookmarks": [{"id": 4}, {}, {"id": 4}]}"#).unwrap();
         b.number();
-        let ids: Vec<u64> = b.bookmarks.iter().map(|b| b.id).collect();
+        let ids: Vec<u64> = b.bookmarks.iter().map(Item::id).collect();
         assert_eq!(ids, [4, 5, 6]);
+    }
+
+    /// The menu order of the tree, folders as `[name: ...]`.
+    fn shape(items: &[Item]) -> String {
+        let parts: Vec<String> = items
+            .iter()
+            .map(|item| match item {
+                Item::Folder(f) => format!("[{}: {}]", f.folder, shape(&f.items)),
+                Item::Bookmark(b) => b.current.file.display().to_string(),
+            })
+            .collect();
+        parts.join(" ")
+    }
+
+    #[test]
+    fn folders_load_and_hold_bookmarks() {
+        let text = r#"{"bookmarks": [
+            {"current": {"file": "a"}},
+            {"folder": "Work", "items": [{"current": {"file": "b"}}, {"folder": "Old", "items": []}]},
+            {"current": {"file": "c"}, "id": 9}]}"#;
+        let mut b: Bookmarks = serde_json::from_str(text).unwrap();
+        b.number();
+        assert_eq!(shape(&b.bookmarks), "a [Work: b [Old: ]] c");
+        let mut ids = Vec::new();
+        all_ids(&b.bookmarks, &mut ids);
+        ids.sort();
+        ids.dedup();
+        assert_eq!(ids.len(), 5, "every entry has its own id");
+        assert_eq!(b.all().len(), 3);
+        let work = b.folders()[0].0;
+        let d = b.add_to(Bookmark { current: step("d", 0.0), ..Default::default() }, Some(work));
+        assert_eq!(shape(&b.bookmarks), "a [Work: b [Old: ] d] c");
+        assert_eq!(b.folders()[1].1, ["Work", "Old"]);
+        assert_eq!(b.get(d).unwrap().current.file, PathBuf::from("d"));
+        assert!(b.get(work).is_none(), "a folder is not a bookmark");
+        // Written and read again, it is the same.
+        let again: Bookmarks = serde_json::from_str(&serde_json::to_string(&b).unwrap()).unwrap();
+        assert_eq!(again, b);
+    }
+
+    #[test]
+    fn moving_in_and_out_of_folders() {
+        let mut b = Bookmarks::default();
+        let a = b.add(Bookmark { current: step("a", 0.0), ..Default::default() });
+        let f = b.add_folder("F", None);
+        let g = b.add_folder("G", Some(f));
+        let c = b.add(Bookmark { current: step("c", 0.0), ..Default::default() });
+        assert_eq!(shape(&b.bookmarks), "a [F: [G: ]] c");
+        assert!(b.move_item(a, Some(f), Place::Into));
+        assert_eq!(shape(&b.bookmarks), "[F: [G: ] a] c");
+        assert!(b.move_item(c, Some(a), Place::Before));
+        assert_eq!(shape(&b.bookmarks), "[F: [G: ] c a]");
+        assert!(b.move_item(a, Some(f), Place::Before));
+        assert_eq!(shape(&b.bookmarks), "a [F: [G: ] c]");
+        assert!(b.move_item(c, None, Place::Into));
+        assert_eq!(shape(&b.bookmarks), "a [F: [G: ]] c");
+        // Not into itself or its own folders, not into a bookmark.
+        assert!(!b.move_item(f, Some(g), Place::Into));
+        assert!(!b.move_item(f, Some(f), Place::Into));
+        assert!(!b.move_item(c, Some(a), Place::Into));
+        assert!(!b.move_item(c, Some(99), Place::After));
+        assert_eq!(shape(&b.bookmarks), "a [F: [G: ]] c");
+        // Removing a folder leaves what it held in its place.
+        b.move_item(c, Some(g), Place::Into);
+        assert!(b.remove_folder(f));
+        assert_eq!(shape(&b.bookmarks), "a [G: c]");
+        assert!(!b.remove_folder(a));
+        assert_eq!(b.delete(c).unwrap().id, c);
+        assert_eq!(shape(&b.bookmarks), "a [G: ]");
+    }
+
+    #[test]
+    fn missing_documents_are_found_in_folders() {
+        let here = std::env::current_dir().unwrap().join("Cargo.toml");
+        let mut b = Bookmarks::default();
+        b.add(Bookmark { current: Step { file: here, ..Default::default() }, ..Default::default() });
+        let f = b.add_folder("F", None);
+        let gone = b.add_to(Bookmark { current: step("/no/such/file.md", 0.0), ..Default::default() }, Some(f));
+        assert_eq!(b.missing(), [gone]);
     }
 
     #[test]
@@ -383,6 +721,13 @@ mod tests {
         assert_eq!(l("home/ann/c.md"), "~ann/c.md");
         assert_eq!(l("srv/d.md"), root.join("srv/d.md").display().to_string());
         let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn fit_end_cuts_names_on_the_right() {
+        let w = |s: &str| s.chars().count() as f64;
+        assert_eq!(fit_end("Work  notes", 20.0, w), "Work notes");
+        assert_eq!(fit_end("A very long folder name", 10.0, w), "A very...");
     }
 
     #[test]

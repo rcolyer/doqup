@@ -65,8 +65,26 @@ window.MathJax = {
       const r = blocks[lo].getBoundingClientRect();
       pos.block = lo;
       pos.offset = r.height > 0 ? -r.top / r.height : 0;
+      // The nearest heading at or above that block.
+      const index = new Map(Array.from(blocks, (el, i) => [el, i]));
+      for (const h of content.querySelectorAll(HEADINGS)) {
+        const i = index.get(topBlock(h));
+        if (i === undefined) continue;
+        if (i > lo) break;
+        pos.heading = h.id;
+        pos.after = lo - i;
+      }
     }
     return pos;
+  }
+
+  const HEADINGS = 'h1[id], h2[id], h3[id], h4[id], h5[id], h6[id]';
+
+  // The top level block of the document that holds `el`.
+  function topBlock(el) {
+    const content = document.getElementById('content');
+    while (el && el.parentElement !== content) el = el.parentElement;
+    return el;
   }
 
   // The scroll offset for a position from position(), or a plain number.
@@ -75,13 +93,27 @@ window.MathJax = {
     if (!pos) return 0;
     const content = document.getElementById('content');
     const y = Number(pos.y) || 0;
+    const measured = pos.width != null;
+    if (measured && Math.abs(content.clientWidth - pos.width) < 1) return y;
     // The top stays the top, however the text flows.
-    if (y <= 0) return 0;
-    if (pos.width == null || pos.block == null || Math.abs(content.clientWidth - pos.width) < 1) return y;
-    const el = content.children[pos.block];
+    if (measured && y <= 0) return 0;
+    const blocks = content.children;
+    let el = null;
+    if (pos.heading) {
+      const top = topBlock(document.getElementById(pos.heading));
+      const i = top ? Array.prototype.indexOf.call(blocks, top) : -1;
+      // Past the end: the last block.
+      if (i >= 0) el = blocks[Math.min(i + (Number(pos.after) || 0), blocks.length - 1)];
+    }
+    if (!el && pos.block != null) el = blocks[Math.min(pos.block, blocks.length - 1)];
     if (!el) return y;
     const r = el.getBoundingClientRect();
-    return r.top + window.scrollY + (Number(pos.offset) || 0) * r.height;
+    const at = r.top + window.scrollY + (Number(pos.offset) || 0) * r.height;
+    // Set by hand: show the block below the toolbar, as a jump to a
+    // #target does. (Measured positions were taken at the window's top.)
+    if (measured) return at;
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    return Math.max(0, at - pad);
   }
 
   function reportScroll() {

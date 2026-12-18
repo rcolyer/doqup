@@ -14,10 +14,11 @@ const LIMIT: usize = 200;
 
 /// Where a view is scrolled to. `y` is exact while the text keeps its
 /// width; once the window or zoom changes the text flows differently, and
-/// the place is found again from the block at the top of the view (`block`,
-/// counting the document's top level blocks from 0) and how far down it was
-/// (`offset`, as a share of its height).
-#[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
+/// the place is found again from the block at the top of the view (by its
+/// `heading` and `after`, else `block`, counting the document's top level
+/// blocks from 0) and how far down it was (`offset`, as a share of its
+/// height).
+#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Position {
     pub y: f64,
@@ -25,6 +26,12 @@ pub struct Position {
     pub width: Option<f64>,
     pub block: Option<usize>,
     pub offset: f64,
+    /// The id of the nearest heading above `block`, and how many top level
+    /// blocks below the heading's own `block` is. This finds the place
+    /// again even after text above the heading has changed; it is also
+    /// how a position is set by hand (with no `width`).
+    pub heading: Option<String>,
+    pub after: usize,
 }
 
 impl Position {

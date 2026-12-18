@@ -133,8 +133,80 @@ fn title_header(meta: &Meta, options: &Options) -> String {
     out
 }
 
+/// A heading of a rendered document.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct Heading {
+    pub level: u8,
+    pub id: String,
+    pub text: String,
+}
+
+/// The headings with ids in rendered `html`, in order.
+pub fn outline(html: &str) -> Vec<Heading> {
+    let mut out = Vec::new();
+    let mut rest = html;
+    while let Some(start) = rest.find("<h") {
+        rest = &rest[start + 2..];
+        let level = rest.as_bytes().first().copied().unwrap_or(0);
+        if !(b'1'..=b'6').contains(&level) || !rest[1..].starts_with([' ', '>']) {
+            continue;
+        }
+        let close = format!("</h{}>", level as char);
+        let (Some(tag_end), Some(end)) = (rest.find('>'), rest.find(&close)) else { break };
+        if end < tag_end {
+            continue;
+        }
+        let tag = &rest[..tag_end];
+        let inner = &rest[tag_end + 1..end];
+        rest = &rest[end..];
+        let Some(id) = attribute(tag, "id") else { continue };
+        let text = strip_tags(inner).split_whitespace().collect::<Vec<_>>().join(" ");
+        out.push(Heading { level: level - b'0', id: unescape(&id), text: unescape(&text) });
+    }
+    out
+}
+
+/// The value of attribute `name` in a start tag.
+fn attribute(tag: &str, name: &str) -> Option<String> {
+    let pat = format!(" {name}=\"");
+    let at = tag.find(&pat)? + pat.len();
+    let len = tag[at..].find('"')?;
+    Some(tag[at..at + len].to_string())
+}
+
+fn strip_tags(html: &str) -> String {
+    let mut out = String::new();
+    let mut in_tag = false;
+    for c in html.chars() {
+        match c {
+            '<' => in_tag = true,
+            '>' => in_tag = false,
+            c if !in_tag => out.push(c),
+            _ => {}
+        }
+    }
+    out
+}
+
+fn unescape(s: &str) -> String {
+    s.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&#39;", "'").replace("&amp;", "&")
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn outline_lists_headings_with_ids() {
+        let html = render(
+            "# Title & 1 < 2\n\ntext\n\n## Part *one*\n\n<h3>no id</h3>\n\n### Deep [link](x.md)\n",
+            Flavor::default(),
+        );
+        let o = outline(&html);
+        let got: Vec<(u8, &str)> = o.iter().map(|h| (h.level, h.text.as_str())).collect();
+        assert_eq!(got, [(1, "Title & 1 < 2"), (2, "Part one"), (3, "Deep link")]);
+        assert!(o.iter().all(|h| !h.id.is_empty()));
+        assert!(html.contains(&format!("id=\"{}\"", o[1].id)));
+    }
+
     use super::*;
 
     const ALL: Flavor = Flavor { gfm: true, pandoc: true, extra: true };

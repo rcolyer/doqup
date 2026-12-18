@@ -1,0 +1,47 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<title>Bookmark Manager</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<header id="bar">
+  <button id="add-open" type="button">Add Bookmark…</button>
+  <button id="new-folder" type="button">New Folder</button>
+  <span class="spacer"></span>
+  <button id="delete-missing" type="button" class="danger">Delete All Missing</button>
+</header>
+
+<form id="add" hidden>
+  <label class="grow">File <input id="add-path" type="text" spellcheck="false"
+    placeholder="/full/path/to/notes.md or ~/notes.md"></label>
+  <button id="add-browse" type="button">Browse…</button>
+  <label><input id="add-track" type="checkbox"> Track</label>
+  <label>In <select id="add-folder"></select></label>
+  <button id="add-ok" type="submit" class="primary">Add</button>
+  <button id="add-cancel" type="button">Cancel</button>
+</form>
+
+<div id="error" role="alert" hidden></div>
+
+<main>
+  <div id="tree" tabindex="0" role="tree" aria-label="Bookmarks"></div>
+  <section id="details"></section>
+</main>
+
+<footer id="status" role="status"></footer>
+
+<div id="confirm" hidden>
+  <div class="box" role="alertdialog" aria-labelledby="confirm-text">
+    <p id="confirm-text"></p>
+    <div class="buttons">
+      <button id="confirm-no" type="button">Cancel</button>
+      <button id="confirm-yes" type="button" class="danger">Delete</button>
+    </div>
+  </div>
+</div>
+
+<script>{{JS}}</script>
+</body>
+</html>

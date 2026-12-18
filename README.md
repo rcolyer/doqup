@@ -42,7 +42,13 @@ These show [`examples/code.md`](examples/code.md) and
   **Update and Track** do the same and also keep the bookmark up to date: each move to
   another document rewrites it, and closing doqup saves the reading position. A tracked
   bookmark, marked `*` in the menu, is tracked again whenever you open it, until a plain
-  Update makes it an ordinary bookmark. A bookmark is named by its
+  Update makes it an ordinary bookmark. Folders of bookmarks show as submenus.
+- The **Bookmark Manager** (Bookmarks → Bookmark Manager…) arranges bookmarks: drag them
+  to reorder them or to move them into and out of folders, make and rename folders, add a
+  bookmark by its path, turn tracking on or off with the box beside each one, and delete
+  them. It marks bookmarks whose file is missing, and Delete All Missing removes them all.
+  It also sets where a bookmark opens, as a heading of the document and how many blocks
+  (paragraphs, lists, tables…) below it. A bookmark is named by its
   git repository (`doqup: examples/sample.md`), else by home folder (`~/notes/a.md`,
   `~ann/a.md`), else by its full path, shortened on the left to keep the menu within a
   third of the screen.
@@ -149,7 +155,7 @@ The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
 | Settings kept between launches | `src/settings.rs` |
 | Finding and running editors | `src/editor.rs` |
 | Back and forward history | `src/history.rs` |
-| Bookmarks | `src/bookmarks.rs` |
+| Bookmarks, and the Bookmark Manager window | `src/bookmarks.rs`, `src/manager.rs`, `assets/manager.*` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |

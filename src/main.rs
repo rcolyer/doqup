@@ -10,6 +10,7 @@ mod highlight;
 mod history;
 mod icon;
 mod link_menu;
+mod manager;
 mod menu;
 mod pandoc;
 mod pdf;
@@ -54,6 +55,8 @@ OPTIONS:
 pub enum UserEvent {
     Menu(muda::MenuEvent),
     Ipc(String),
+    /// A message from the Bookmark Manager's page.
+    ManagerIpc(String),
     Navigate(String),
     /// "Open Link in New Window" in the link's menu.
     NewWindow(String),
@@ -256,6 +259,8 @@ struct App {
     track_pending: bool,
     /// Waiting for the page's reading position before closing.
     closing: bool,
+    /// The Bookmark Manager window, while open.
+    manager: Option<manager::Manager>,
 }
 
 /// The page background, also given to the window and web view so nothing
@@ -385,7 +390,7 @@ impl App {
         page.doc = self.doc.clone();
         (page.anchor, page.scroll) = match view {
             View::Target(a) => (a.clone(), None),
-            View::Scroll(pos) => (None, Some(*pos)),
+            View::Scroll(pos) => (None, Some(pos.clone())),
             View::Keep => (None, None),
         };
     }
@@ -443,7 +448,7 @@ impl App {
     }
 
     fn go(&mut self, step: impl FnOnce(&mut History) -> Option<&history::Entry>) {
-        if let Some(scroll) = step(&mut self.history).map(|e| e.scroll) {
+        if let Some(scroll) = step(&mut self.history).map(|e| e.scroll.clone()) {
             self.show_current(View::Scroll(scroll));
         }
     }
@@ -500,6 +505,7 @@ impl App {
         menu::style_menu_bar(&self.window, dark);
         let _ = self.webview.set_background_color(background(dark));
         self.js(&format!("doqup.setTheme({dark})"));
+        self.manager_theme(dark);
         self.settings.dark = Some(dark);
         self.save_settings();
     }
@@ -640,15 +646,34 @@ impl App {
         let homes = bookmarks::homes();
         let max = menu::bookmark_label_width(&self.window);
         let width = |text: &str| menu::text_width(&self.window, text);
-        let items: Vec<(u64, String)> = list
-            .bookmarks
-            .iter()
-            .map(|b| {
-                let label = bookmarks::label(&b.current.file, &homes);
-                let mark = if b.track { menu::TRACKED_MARK } else { "" };
-                (b.id, format!("{mark}{}", bookmarks::fit(&label, max - width(menu::TRACKED_MARK), width)))
-            })
-            .collect();
+        fn entries(items: &[bookmarks::Item], to_entry: &dyn Fn(&Bookmark) -> menu::Entry) -> Vec<menu::Entry> {
+            items
+                .iter()
+                .map(|item| match item {
+                    bookmarks::Item::Bookmark(b) => to_entry(b),
+                    bookmarks::Item::Folder(f) => {
+                        menu::Entry::Folder { name: f.folder.clone(), items: entries(&f.items, to_entry) }
+                    }
+                })
+                .collect()
+        }
+        let to_entry = |b: &Bookmark| {
+            let label = bookmarks::label(&b.current.file, &homes);
+            let mark = if b.track { menu::TRACKED_MARK } else { "" };
+            let label = format!("{mark}{}", bookmarks::fit(&label, max - width(menu::TRACKED_MARK), width));
+            menu::Entry::Bookmark { id: b.id, label }
+        };
+        let mut items = entries(&list.bookmarks, &to_entry);
+        // Folder names fit as bookmark names do.
+        fn fit_folders(items: &mut [menu::Entry], fit: &dyn Fn(&str) -> String) {
+            for item in items {
+                if let menu::Entry::Folder { name, items } = item {
+                    *name = fit(name);
+                    fit_folders(items, fit);
+                }
+            }
+        }
+        fit_folders(&mut items, &|name| bookmarks::fit_end(name, max, width));
         self.menu.set_bookmarks(&items);
     }
 
@@ -659,7 +684,7 @@ impl App {
             file: e.path.clone(),
             anchor: e.anchor.clone(),
             label: e.label.clone(),
-            scroll: e.scroll,
+            scroll: e.scroll.clone(),
             ..Default::default()
         };
         Some(Bookmark {
@@ -807,7 +832,7 @@ impl App {
         let steps = bm.back.iter().chain(std::iter::once(&bm.current)).chain(&bm.forward).map(|s| {
             let path = std::path::absolute(&s.file).unwrap_or(s.file.clone());
             let label = if s.label.is_empty() { step_label(&path, s.anchor.as_deref()) } else { s.label.clone() };
-            (path, s.anchor.clone(), label, s.scroll)
+            (path, s.anchor.clone(), label, s.scroll.clone())
         });
         self.history.replace(steps.collect(), bm.back.len());
         if rerender {
@@ -815,9 +840,11 @@ impl App {
             self.doc = None;
         }
         self.tracking = bm.track.then_some(id);
-        self.show_current(View::Scroll(bm.current.scroll));
+        self.show_current(View::Scroll(bm.current.scroll.clone()));
         // It already holds this state.
         self.track_pending = false;
+        // Which bookmark is in use.
+        self.manager_state(None, false);
     }
 
     fn zoom(&mut self, factor: Option<f64>) {
@@ -1159,7 +1186,7 @@ fn main() {
                     path: d.clone(),
                     html: render::render_file(d, state.flavor),
                     anchor: state.anchor.clone(),
-                    scroll: state.scroll,
+                    scroll: state.scroll.clone(),
                 });
                 serve::Page { dark: serve_dark.load(Ordering::Relaxed), flavor: state.flavor, doc }
             })
@@ -1235,6 +1262,7 @@ fn main() {
         tracking: None,
         track_pending: false,
         closing: false,
+        manager: None,
     };
     if !batch {
         // In case the page never reports ready, show the window anyway.
@@ -1265,9 +1293,17 @@ fn main() {
         app.pending_export = Some(std::path::absolute(&out).unwrap_or(out));
     }
 
-    event_loop.run(move |event, _, control_flow| {
+    event_loop.run(move |event, target, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
+            // The Bookmark Manager's window: closing it closes only it.
+            Event::WindowEvent { window_id, event, .. } if Some(window_id) == app.manager_id() => {
+                if event == WindowEvent::CloseRequested {
+                    app.close_manager();
+                }
+            }
+            Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::BOOKMARK_MANAGER => app.open_manager(target),
+            Event::UserEvent(UserEvent::ManagerIpc(msg)) => app.manager_ipc(&msg),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.close(control_flow),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.remember_size(),
             // Every way out (menu Quit, macOS ⌘Q) ends here.
@@ -1288,7 +1324,10 @@ fn main() {
             Event::UserEvent(UserEvent::Navigate(url)) => app.follow_link(&url),
             Event::UserEvent(UserEvent::NewWindow(url)) => app.open_in_new_window(&url),
             Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
-            Event::UserEvent(UserEvent::BookmarksChanged) => app.show_bookmarks(),
+            Event::UserEvent(UserEvent::BookmarksChanged) => {
+                app.show_bookmarks();
+                app.manager_state(None, false);
+            }
             Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
             Event::UserEvent(UserEvent::CloseNow) => app.close_now(control_flow),
             Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
