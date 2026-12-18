@@ -186,11 +186,15 @@ git push
 git push --tags
 ```
 
-The [release workflow](.github/workflows/release.yml) checks that the tag is `v` and a
-semantic version matching `Cargo.toml`, then runs CI on Linux, macOS and Windows. If every
-check passes, it publishes the release "doqup v0.1.3". Its notes list the commits since
-the last release, oldest first. It carries `doqup-Linux.zip`, `doqup-macOS.zip` and
-`doqup-Windows.zip`. A version with a suffix, such as `v1.0.0-rc.1`, is marked as a
+The [release workflow](.github/workflows/release.yml) checks that the tag is
+`v` and a semantic version matching `Cargo.toml`, then runs CI on Linux, macOS
+and Windows. If every check passes, it publishes the release "doqup v0.1.3".
+Its notes list the commits since the last release, oldest first. When
+developing, this release process should be kept in mind, and the short summary
+of commits should, whenever possible, be suitable for a user-facing release
+bullet point to minimize manual clean-up of this summary. The release workflow
+attaches `doqup-Linux.zip`, `doqup-macOS.zip` and `doqup-Windows.zip` from the
+CI artifacts. A version with a suffix, such as `v1.0.0-rc.1`, is marked as a
 prerelease.
 
 ## License
