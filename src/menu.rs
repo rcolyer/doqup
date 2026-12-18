@@ -25,9 +25,11 @@ pub const ZOOM_IN: &str = "zoom_in";
 pub const ZOOM_OUT: &str = "zoom_out";
 pub const ZOOM_RESET: &str = "zoom_reset";
 pub const BOOKMARK_ADD: &str = "bookmark_add";
+pub const BOOKMARK_ADD_TRACK: &str = "bookmark_add_track";
 /// Followed by a bookmark's id.
 pub const BOOKMARK_OPEN: &str = "bookmark_open:";
 pub const BOOKMARK_UPDATE: &str = "bookmark_update:";
+pub const BOOKMARK_UPDATE_TRACK: &str = "bookmark_update_track:";
 pub const BOOKMARK_DELETE: &str = "bookmark_delete:";
 
 pub struct AppMenu {
@@ -38,12 +40,16 @@ pub struct AppMenu {
     pub dark: CheckMenuItem,
     bookmarks: Submenu,
     update: Submenu,
+    update_track: Submenu,
     delete: Submenu,
 }
 
-/// The fixed items at the top of the Bookmarks menu: Add, Update, Delete
-/// and a separator. The bookmarks follow.
-const BOOKMARKS_FIXED: usize = 4;
+/// The fixed items at the top of the Bookmarks menu: Add, Add and Track,
+/// Update, Update and Track, Delete and a separator. The bookmarks follow.
+const BOOKMARKS_FIXED: usize = 6;
+
+/// Marks a tracked bookmark in the menus.
+pub const TRACKED_MARK: &str = "* ";
 
 fn accel(s: &str) -> Option<Accelerator> {
     s.parse().ok()
@@ -158,11 +164,19 @@ impl AppMenu {
         )
         .unwrap();
         let update = Submenu::new("&Update", false);
+        let update_track = Submenu::new("Update and &Track", false);
         let delete = Submenu::new("&Delete", false);
         let bookmarks = Submenu::with_items(
             "&Bookmarks",
             true,
-            &[&MenuItem::with_id(BOOKMARK_ADD, "&Add", true, accel("CmdOrCtrl+D")), &update, &delete, &sep()],
+            &[
+                &MenuItem::with_id(BOOKMARK_ADD, "&Add", true, accel("CmdOrCtrl+D")),
+                &MenuItem::with_id(BOOKMARK_ADD_TRACK, "Add a&nd Track", true, None),
+                &update,
+                &update_track,
+                &delete,
+                &sep(),
+            ],
         )
         .unwrap();
         menu.append_items(&[&file, &edit, &bookmarks, &view]).unwrap();
@@ -170,16 +184,17 @@ impl AppMenu {
         #[cfg(not(target_os = "macos"))]
         menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
 
-        AppMenu { menu, gfm, pandoc, extra, dark: dark_item, bookmarks, update, delete }
+        AppMenu { menu, gfm, pandoc, extra, dark: dark_item, bookmarks, update, update_track, delete }
     }
 
     /// Lists `bookmarks` (id, label) in the Bookmarks menu and in its
-    /// Update and Delete menus.
+    /// Update and Delete menus. A tracked bookmark's label starts with
+    /// `TRACKED_MARK`.
     pub fn set_bookmarks(&self, bookmarks: &[(u64, String)]) {
         while self.bookmarks.items().len() > BOOKMARKS_FIXED {
             self.bookmarks.remove_at(BOOKMARKS_FIXED);
         }
-        for menu in [&self.update, &self.delete] {
+        for menu in [&self.update, &self.update_track, &self.delete] {
             while menu.remove_at(0).is_some() {}
             menu.set_enabled(!bookmarks.is_empty());
         }
@@ -189,9 +204,12 @@ impl AppMenu {
         for (id, label) in bookmarks {
             // A label is a file name, not a mnemonic.
             let label = label.replace('&', "&&");
-            for (menu, cmd) in
-                [(&self.bookmarks, BOOKMARK_OPEN), (&self.update, BOOKMARK_UPDATE), (&self.delete, BOOKMARK_DELETE)]
-            {
+            for (menu, cmd) in [
+                (&self.bookmarks, BOOKMARK_OPEN),
+                (&self.update, BOOKMARK_UPDATE),
+                (&self.update_track, BOOKMARK_UPDATE_TRACK),
+                (&self.delete, BOOKMARK_DELETE),
+            ] {
                 let _ = menu.append(&MenuItem::with_id(format!("{cmd}{id}"), &label, true, None));
             }
         }

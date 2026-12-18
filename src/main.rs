@@ -64,6 +64,8 @@ pub enum UserEvent {
     ExportDone(PathBuf, Result<(), String>),
     /// Shows the window even if the page never reported ready.
     ShowWindow,
+    /// Closes even if the page never answered with its reading position.
+    CloseNow,
 }
 
 /// What the next page load is served with: shared with the protocol handler.
@@ -168,10 +170,10 @@ enum Ipc {
         nav: u64,
         pos: Position,
     },
-    /// The page's answer to `doqup.capture`: where it is scrolled to, for
-    /// a new bookmark or (`id`) to update one.
+    /// The page's answer to `doqup.capture`: where it is scrolled to, and
+    /// the `req` it was asked with.
     Bookmark {
-        id: Option<u64>,
+        req: Capture,
         nav: Option<u64>,
         pos: Position,
     },
@@ -181,6 +183,22 @@ enum Ipc {
     GoTo {
         index: usize,
     },
+}
+
+/// What the page's reading position is wanted for: handed to the page with
+/// `doqup.capture` and back with its answer.
+#[derive(Debug, Clone, Copy, serde::Serialize, Deserialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+enum Capture {
+    Add {
+        track: bool,
+    },
+    Update {
+        id: u64,
+        track: bool,
+    },
+    /// Save the tracked bookmark, then close.
+    Close,
 }
 
 /// Where the view goes when content is shown.
@@ -231,6 +249,13 @@ struct App {
     settings: Settings,
     /// The window's last size when not maximized, to restore it unmaximized.
     restored_size: LogicalSize<f64>,
+    /// The tracked bookmark in use, kept up to date with the browsing.
+    tracking: Option<u64>,
+    /// Another document is being shown: save the tracked bookmark once the
+    /// page reports where it put the view.
+    track_pending: bool,
+    /// Waiting for the page's reading position before closing.
+    closing: bool,
 }
 
 /// The page background, also given to the window and web view so nothing
@@ -329,6 +354,7 @@ impl App {
         let url = serve::dir_url(&dir);
         let same_page = self.webview.url().map(|u| u.split('#').next() == Some(url.as_str())).unwrap_or(false);
         let same_doc = self.doc.as_ref() == Some(&entry.path);
+        self.track_pending |= !same_doc && self.tracking.is_some();
         self.doc = Some(entry.path.clone());
         *self.watched.lock().unwrap() = Some(entry.path);
         self.set_title();
@@ -617,7 +643,11 @@ impl App {
         let items: Vec<(u64, String)> = list
             .bookmarks
             .iter()
-            .map(|b| (b.id, bookmarks::fit(&bookmarks::label(&b.current.file, &homes), max, width)))
+            .map(|b| {
+                let label = bookmarks::label(&b.current.file, &homes);
+                let mark = if b.track { menu::TRACKED_MARK } else { "" };
+                (b.id, format!("{mark}{}", bookmarks::fit(&label, max - width(menu::TRACKED_MARK), width)))
+            })
             .collect();
         self.menu.set_bookmarks(&items);
     }
@@ -644,31 +674,50 @@ impl App {
         })
     }
 
-    /// Asks the page exactly where it is scrolled to, then adds a bookmark,
-    /// or with `id` updates that one (see `save_bookmark`).
-    fn capture_bookmark(&mut self, id: Option<u64>) {
-        if self.history.current().is_none() {
+    /// Asks the page exactly where it is scrolled to, then acts on `req`
+    /// (see `captured`).
+    fn capture(&mut self, req: Capture, control_flow: &mut ControlFlow) {
+        if self.history.current().is_none() && !matches!(req, Capture::Close) {
             return self.toast("Open a document to bookmark first", false);
         }
         if self.ready {
-            self.js(&format!("doqup.capture({})", serde_json::to_string(&id).unwrap()));
+            self.js(&format!("doqup.capture({})", serde_json::to_string(&req).unwrap()));
         } else {
-            self.save_bookmark(id);
+            self.captured(req, control_flow);
         }
     }
 
-    fn save_bookmark(&mut self, id: Option<u64>) {
-        let (Some(bookmark), Some(path)) = (self.bookmark_now(), Bookmarks::path()) else { return };
+    /// Acts on a capture once the current step has its exact position.
+    fn captured(&mut self, req: Capture, control_flow: &mut ControlFlow) {
+        match req {
+            Capture::Add { track } => self.save_bookmark(None, track),
+            Capture::Update { id, track } => self.save_bookmark(Some(id), track),
+            Capture::Close => self.close_now(control_flow),
+        }
+    }
+
+    /// Adds a bookmark of the browsing state now, or with `id` puts it in
+    /// that one's place. `track`: keep it up to date from now on.
+    fn save_bookmark(&mut self, id: Option<u64>, track: bool) {
+        let (Some(mut bookmark), Some(path)) = (self.bookmark_now(), Bookmarks::path()) else { return };
         let Some(mut list) = self.load_bookmarks() else { return };
+        bookmark.track = track;
         let name = bookmarks::label(&bookmark.current.file, &bookmarks::homes());
         let name = format!("{}{}", name.fixed, name.path);
-        let done = match id {
-            None => {
-                list.add(bookmark);
-                format!("Bookmarked {name}")
-            }
-            Some(id) if list.update(id, bookmark) => format!("Updated the bookmark to {name}"),
+        let id = match id {
+            None => list.add(bookmark),
+            Some(id) if list.update(id, bookmark) => id,
             Some(_) => return self.toast("That bookmark is gone", true),
+        };
+        let done = if track {
+            self.tracking = Some(id);
+            format!("Tracking {name}")
+        } else {
+            // Update without Track ends tracking.
+            if self.tracking == Some(id) {
+                self.tracking = None;
+            }
+            format!("Bookmarked {name}")
         };
         match list.save_to(&path) {
             Ok(()) => self.toast(&done, false),
@@ -681,6 +730,9 @@ impl App {
         let Some(path) = Bookmarks::path() else { return };
         let Some(mut list) = self.load_bookmarks() else { return };
         let Some(gone) = list.delete(id) else { return self.toast("That bookmark is gone", true) };
+        if self.tracking == Some(id) {
+            self.tracking = None;
+        }
         let name = bookmarks::label(&gone.current.file, &bookmarks::homes());
         match list.save_to(&path) {
             Ok(()) => self.toast(&format!("Deleted the bookmark of {}{}", name.fixed, name.path), false),
@@ -689,8 +741,56 @@ impl App {
         self.show_bookmarks();
     }
 
+    /// Writes the browsing state now into the tracked bookmark in use. It
+    /// stops being tracked here if it is gone or no longer tracked (Update
+    /// or Delete in another doqup).
+    fn save_tracked(&mut self) {
+        self.track_pending = false;
+        let (Some(id), Some(path)) = (self.tracking, Bookmarks::path()) else { return };
+        let Some(mut bookmark) = self.bookmark_now() else { return };
+        let mut list = match Bookmarks::load_from(&path) {
+            Ok(list) => list,
+            Err(e) => return eprintln!("doqup: bookmarks: {e}"),
+        };
+        if !list.get(id).is_some_and(|b| b.track) {
+            self.tracking = None;
+            return;
+        }
+        bookmark.track = true;
+        list.update(id, bookmark);
+        if let Err(e) = list.save_to(&path) {
+            eprintln!("doqup: cannot save bookmarks to {}: {e}", path.display());
+        }
+    }
+
+    /// Closes the window: with a tracked bookmark in use, once the page has
+    /// said exactly where it is (or a moment has passed), so that the
+    /// bookmark keeps the reading position.
+    fn close(&mut self, control_flow: &mut ControlFlow) {
+        if self.tracking.is_none() || !self.ready || self.batch {
+            return self.close_now(control_flow);
+        }
+        if !self.closing {
+            self.closing = true;
+            self.capture(Capture::Close, control_flow);
+            let proxy = self.proxy.clone();
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_secs(1));
+                let _ = proxy.send_event(UserEvent::CloseNow);
+            });
+        }
+    }
+
+    fn close_now(&mut self, control_flow: &mut ControlFlow) {
+        self.save_tracked();
+        self.tracking = None;
+        self.save_settings();
+        *control_flow = ControlFlow::Exit;
+    }
+
     /// Returns to a bookmark's browsing state: its checkboxes, zoom, back
-    /// and forward history, document and scroll position.
+    /// and forward history, document and scroll position. A tracked one is
+    /// tracked again from here.
     fn open_bookmark(&mut self, id: u64) {
         let Some(list) = self.load_bookmarks() else { return };
         let Some(bm) = list.get(id) else { return self.toast("That bookmark is gone", true) };
@@ -714,7 +814,10 @@ impl App {
             // Not the document on show, so it is rendered again.
             self.doc = None;
         }
+        self.tracking = bm.track.then_some(id);
         self.show_current(View::Scroll(bm.current.scroll));
+        // It already holds this state.
+        self.track_pending = false;
     }
 
     fn zoom(&mut self, factor: Option<f64>) {
@@ -730,12 +833,15 @@ impl App {
         if let Some(id) = id(menu::BOOKMARK_OPEN) {
             return self.open_bookmark(id);
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE) {
-            return self.capture_bookmark(Some(id));
+            return self.capture(Capture::Update { id, track: false }, control_flow);
+        } else if let Some(id) = id(menu::BOOKMARK_UPDATE_TRACK) {
+            return self.capture(Capture::Update { id, track: true }, control_flow);
         } else if let Some(id) = id(menu::BOOKMARK_DELETE) {
             return self.delete_bookmark(id);
         }
         match cmd {
-            menu::BOOKMARK_ADD => self.capture_bookmark(None),
+            menu::BOOKMARK_ADD => self.capture(Capture::Add { track: false }, control_flow),
+            menu::BOOKMARK_ADD_TRACK => self.capture(Capture::Add { track: true }, control_flow),
             menu::OPEN => self.open_dialog(),
             menu::RELOAD => self.push(View::Keep),
             menu::EDIT => {
@@ -756,7 +862,7 @@ impl App {
                 }
             }
             menu::EXPORT_PDF => self.export_dialog(),
-            menu::QUIT => *control_flow = ControlFlow::Exit,
+            menu::QUIT => self.close(control_flow),
             menu::GFM => {
                 let f = Flavor { gfm: self.menu.gfm.is_checked(), ..self.flavor };
                 self.set_flavor(f);
@@ -815,12 +921,18 @@ impl App {
                     self.sync_history();
                 }
             }
-            Ipc::Scroll { nav, pos } => self.history.set_scroll(nav, pos),
-            Ipc::Bookmark { id, nav, pos } => {
+            Ipc::Scroll { nav, pos } => {
+                self.history.set_scroll(nav, pos);
+                // The new document's first report: where it was put.
+                if self.track_pending && self.history.current().is_some_and(|e| e.id == nav) {
+                    self.save_tracked();
+                }
+            }
+            Ipc::Bookmark { req, nav, pos } => {
                 if let Some(nav) = nav {
                     self.history.set_scroll(nav, pos);
                 }
-                self.save_bookmark(id);
+                self.captured(req, control_flow);
             }
             Ipc::BookmarkAdd => self.command(menu::BOOKMARK_ADD, control_flow),
             Ipc::Back => self.go(History::back),
@@ -1120,6 +1232,9 @@ fn main() {
         pending_view: None,
         page,
         shown: batch,
+        tracking: None,
+        track_pending: false,
+        closing: false,
     };
     if !batch {
         // In case the page never reports ready, show the window anyway.
@@ -1153,13 +1268,15 @@ fn main() {
     event_loop.run(move |event, _, control_flow| {
         *control_flow = ControlFlow::Wait;
         match event {
-            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => {
-                app.save_settings();
-                *control_flow = ControlFlow::Exit;
-            }
+            Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.close(control_flow),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.remember_size(),
             // Every way out (menu Quit, macOS ⌘Q) ends here.
-            Event::LoopDestroyed => app.save_settings(),
+            // An exit that could not wait for the page (macOS ⌘Q) saves the
+            // tracked bookmark with the position last reported.
+            Event::LoopDestroyed => {
+                app.save_tracked();
+                app.save_settings();
+            }
             // macOS: a file opened from Finder ("Open With", double click).
             Event::Opened { urls } => {
                 if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {
@@ -1173,6 +1290,7 @@ fn main() {
             Event::UserEvent(UserEvent::FileChanged) => app.push(View::Keep),
             Event::UserEvent(UserEvent::BookmarksChanged) => app.show_bookmarks(),
             Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
+            Event::UserEvent(UserEvent::CloseNow) => app.close_now(control_flow),
             Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
             _ => {}

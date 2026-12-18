@@ -38,7 +38,11 @@ These show [`examples/code.md`](examples/code.md) and
 - **Bookmarks** (Ctrl+D to add) save the whole browsing state: the document and exactly
   where it is scrolled to, the back and forward history, the three toggles and the zoom.
   Choosing one returns to all of it. Update and Delete each open a list of the bookmarks;
-  Update replaces the one you pick with where you are now. A bookmark is named by its
+  Update replaces the one you pick with where you are now. **Add and Track** and
+  **Update and Track** do the same and also keep the bookmark up to date: each move to
+  another document rewrites it, and closing doqup saves the reading position. A tracked
+  bookmark, marked `*` in the menu, is tracked again whenever you open it, until a plain
+  Update makes it an ordinary bookmark. A bookmark is named by its
   git repository (`doqup: examples/sample.md`), else by home folder (`~/notes/a.md`,
   `~ann/a.md`), else by its full path, shortened on the left to keep the menu within a
   third of the screen.

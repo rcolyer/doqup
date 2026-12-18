@@ -44,6 +44,9 @@ pub struct Bookmark {
     pub pandoc: bool,
     pub extra: bool,
     pub zoom: f64,
+    /// Kept up to date while in use: rewritten on each move to another
+    /// document, and with the reading position when doqup closes.
+    pub track: bool,
     #[serde(flatten)]
     pub other: Map<String, Value>,
 }
@@ -60,6 +63,7 @@ impl Default for Bookmark {
             pandoc: flavor.pandoc,
             extra: flavor.extra,
             zoom: 1.0,
+            track: false,
             other: Map::new(),
         }
     }
@@ -317,6 +321,7 @@ mod tests {
         assert_eq!(bm.flavor(), Flavor::default());
         assert_eq!(bm.zoom(), 1.0);
         assert!(bm.back.is_empty());
+        assert!(!bm.track);
         // Updating it from this version keeps the later version's fields.
         b.update(1, Bookmark { current: step("/b.md", 7.0), ..Default::default() });
         b.save_to(&path).unwrap();

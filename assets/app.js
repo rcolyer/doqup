@@ -90,12 +90,12 @@ window.MathJax = {
     if (currentNav !== null) send({ cmd: 'scroll', nav: currentNav, pos: position() });
   }
 
-  // For a bookmark: where the view is right now. `id` names the bookmark to
-  // update; null adds one.
-  function capture(id) {
+  // For a bookmark: where the view is right now. `req` says what for, and
+  // goes back to Rust unchanged.
+  function capture(req) {
     clearTimeout(scrollTimer);
     scrollTimer = null;
-    send({ cmd: 'bookmark', id, nav: currentNav, pos: position() });
+    send({ cmd: 'bookmark', req, nav: currentNav, pos: position() });
   }
 
   function onScroll() {
