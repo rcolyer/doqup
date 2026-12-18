@@ -176,11 +176,14 @@ those systems yet; CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) b
 
 ## Releasing
 
-Set the new version in `Cargo.toml`, commit, then tag that commit and push the tag:
+Run the release script with the new version. It shows the recent releases and asks before
+it sets the version in `Cargo.toml` and `Cargo.lock`, commits them and tags the commit
+(`-y` skips the question). Then push the commit and the tag:
 
 ```sh
-git tag v0.1.3
-git push origin v0.1.3
+scripts/set_release_version.py 0.1.3
+git push
+git push --tags
 ```
 
 The [release workflow](.github/workflows/release.yml) checks that the tag is `v` and a
