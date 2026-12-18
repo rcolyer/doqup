@@ -174,6 +174,22 @@ The Windows and macOS code type-checks and passes clippy for
 `x86_64-pc-windows-msvc` and `aarch64-apple-darwin`, but has not been run on
 those systems yet; CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)) builds and tests all three.
 
+## Releasing
+
+Set the new version in `Cargo.toml`, commit, then tag that commit and push the tag:
+
+```sh
+git tag v0.1.3
+git push origin v0.1.3
+```
+
+The [release workflow](.github/workflows/release.yml) checks that the tag is `v` and a
+semantic version matching `Cargo.toml`, then runs CI on Linux, macOS and Windows. If every
+check passes, it publishes the release "doqup v0.1.3". Its notes list the commits since
+the last release, oldest first. It carries `doqup-Linux.zip`, `doqup-macOS.zip` and
+`doqup-Windows.zip`. A version with a suffix, such as `v1.0.0-rc.1`, is marked as a
+prerelease.
+
 ## License
 
 GPLv3 ([`LICENSE.txt`](LICENSE.txt)); the About window shows the full text on Linux. Bundles MathJax (Apache-2.0); see ([`assets/THIRD-PARTY.md`](assets/THIRD-PARTY.md)).

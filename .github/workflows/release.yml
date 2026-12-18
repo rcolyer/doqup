@@ -1,0 +1,114 @@
+name: Release
+
+# Pushing a tag such as v0.1.2 runs CI on all platforms; if every check
+# passes, this publishes the release "doqup v0.1.2" with the commits since
+# the last release and the Linux, macOS and Windows builds.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  version:
+    runs-on: ubuntu-latest
+    outputs:
+      prerelease: ${{ steps.check.outputs.prerelease }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: check
+        name: Tag is a semantic version matching Cargo.toml
+        env:
+          TAG: ${{ github.ref_name }}
+        run: |
+          semver='^v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(-[0-9A-Za-z.-]+)?(\+[0-9A-Za-z.-]+)?$'
+          if ! [[ "$TAG" =~ $semver ]]; then
+            echo "::error::$TAG is not v followed by a semantic version, such as v1.2.3"
+            exit 1
+          fi
+          cargo_version=$(sed -n 's/^version *= *"\(.*\)"/\1/p' Cargo.toml | head -n 1)
+          if [ "v$cargo_version" != "$TAG" ]; then
+            echo "::error::Tag $TAG does not match the version in Cargo.toml ($cargo_version)"
+            exit 1
+          fi
+          # A version such as 1.0.0-rc.1 is a prerelease.
+          if [ -n "${BASH_REMATCH[4]}" ]; then
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "prerelease=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  ci:
+    needs: version
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: [version, ci]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Release notes
+        run: |
+          # The latest earlier version that was released, if any (drafts
+          # left by failed runs do not count).
+          previous=""
+          released=$(gh release list --limit 1000 --json tagName,isDraft --jq '.[] | select(.isDraft | not) | .tagName')
+          for tag in $(git -c versionsort.suffix=- tag --list 'v*' --merged "$TAG^" --sort=-v:refname); do
+            if grep -qxF "$tag" <<< "$released"; then
+              previous=$tag
+              break
+            fi
+          done
+          range=${previous:+$previous..}$TAG
+          echo "Changes in $range"
+          {
+            if [ -n "$previous" ]; then
+              echo "Changes since $previous:"
+            else
+              echo "Changes:"
+            fi
+            echo
+            git log --reverse --no-merges --format='- %s' "$range"
+          } > notes.md
+          cat notes.md
+
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: doqup-*
+          path: artifacts
+
+      - name: Zip the builds
+        run: |
+          for os in Linux macOS Windows; do
+            dir=artifacts/doqup-$os
+            # Artifacts lose the executable bit; give it back.
+            [ -f "$dir/doqup" ] && chmod +x "$dir/doqup"
+            (cd "$dir" && zip -X -r "../../doqup-$os.zip" .)
+          done
+          unzip -l doqup-Linux.zip
+
+      - name: Publish the release
+        env:
+          PRERELEASE: ${{ needs.version.outputs.prerelease }}
+        run: |
+          prerelease=()
+          if [ "$PRERELEASE" = true ]; then
+            prerelease=(--prerelease)
+          fi
+          # A draft first, so the release appears only with all its files,
+          # uploaded one at a time to keep them in this order.
+          gh release create "$TAG" --verify-tag --draft "${prerelease[@]}" \
+            --title "doqup $TAG" --notes-file notes.md
+          for os in Linux macOS Windows; do
+            gh release upload "$TAG" "doqup-$os.zip"
+          done
+          gh release edit "$TAG" --draft=false
