@@ -883,6 +883,10 @@ window.MathJax = {
     const parts = findMarks[findIndex] || [];
     for (const m of parts) m.classList.add('current');
     if (show && parts.length) {
+      // A match in a closed <details> box: open it, and any it is in.
+      for (let d = parts[0].closest('details'); d; d = d.parentElement && d.parentElement.closest('details')) {
+        d.open = true;
+      }
       held = null;
       parts[0].scrollIntoView({ block: 'center', inline: 'nearest' });
     }
