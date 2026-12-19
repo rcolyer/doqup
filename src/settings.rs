@@ -17,6 +17,8 @@ pub struct Settings {
     pub pandoc: bool,
     pub extra: bool,
     pub window: Option<WindowState>,
+    /// The Bookmark Manager's window.
+    pub manager_window: Option<WindowState>,
     /// The command line that opens a document for editing; `%s` is its path.
     pub editor: Option<String>,
 }
@@ -24,7 +26,15 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         let flavor = Flavor::default();
-        Settings { dark: None, gfm: flavor.gfm, pandoc: flavor.pandoc, extra: flavor.extra, window: None, editor: None }
+        Settings {
+            dark: None,
+            gfm: flavor.gfm,
+            pandoc: flavor.pandoc,
+            extra: flavor.extra,
+            window: None,
+            manager_window: None,
+            editor: None,
+        }
     }
 }
 
@@ -93,6 +103,7 @@ mod tests {
             pandoc: true,
             extra: false,
             window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true }),
+            manager_window: Some(WindowState { width: 700.0, height: 500.0, maximized: false }),
             editor: Some("gvim %s".into()),
         };
         s.save_to(&path).unwrap();

@@ -532,6 +532,7 @@ impl App {
             maximized: self.window.is_maximized(),
         }
         .sane();
+        self.settings.manager_window = self.manager_window();
         if let Some(path) = Settings::path()
             && let Err(e) = self.settings.save_to(&path)
         {
@@ -1313,11 +1314,11 @@ fn main() {
         *control_flow = ControlFlow::Wait;
         match event {
             // The Bookmark Manager's window: closing it closes only it.
-            Event::WindowEvent { window_id, event, .. } if Some(window_id) == app.manager_id() => {
-                if event == WindowEvent::CloseRequested {
-                    app.close_manager();
-                }
-            }
+            Event::WindowEvent { window_id, event, .. } if Some(window_id) == app.manager_id() => match event {
+                WindowEvent::CloseRequested => app.close_manager(),
+                WindowEvent::Resized(_) => app.manager_resized(),
+                _ => {}
+            },
             Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::BOOKMARK_MANAGER => app.open_manager(target),
             Event::UserEvent(UserEvent::ManagerIpc(msg)) => app.manager_ipc(&msg),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.close(control_flow),

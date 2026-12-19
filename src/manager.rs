@@ -15,6 +15,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::bookmarks::{self, Bookmark, Bookmarks, Item, Place, Step};
 use crate::history::Position;
+use crate::settings::{Settings, WindowState};
 use crate::{App, UserEvent, background, render, step_label};
 
 const HTML: &str = include_str!("../assets/manager.html");
@@ -25,6 +26,17 @@ pub struct Manager {
     // Dropped before the window that holds it.
     webview: WebView,
     window: Window,
+    /// Its size when last neither maximized nor minimized, in logical pixels.
+    size: LogicalSize<f64>,
+}
+
+/// Smaller than this the manager's two panes do not fit.
+const MIN_WIDTH: f64 = 560.0;
+const MIN_HEIGHT: f64 = 360.0;
+
+/// The manager's window in the settings file now, else `fallback`.
+fn saved_manager_window(fallback: Option<WindowState>) -> Option<WindowState> {
+    Settings::path().map(|p| Settings::load_from(&p)).and_then(|s| s.manager_window).or(fallback)
 }
 
 impl Manager {
@@ -119,10 +131,15 @@ impl App {
             return;
         }
         let dark = self.dark.load(Ordering::Relaxed);
+        // As last left, here or in another doqup.
+        self.settings.manager_window = saved_manager_window(self.settings.manager_window);
+        let saved = self.settings.manager_window.and_then(WindowState::sane);
+        let size = saved.map(|w| LogicalSize::new(w.width, w.height)).unwrap_or(LogicalSize::new(820.0, 560.0));
         let builder = WindowBuilder::new()
             .with_title("Bookmark Manager — doqup")
-            .with_inner_size(LogicalSize::new(820.0, 560.0))
-            .with_min_inner_size(LogicalSize::new(560.0, 360.0))
+            .with_inner_size(size)
+            .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
+            .with_maximized(saved.is_some_and(|w| w.maximized))
             .with_window_icon(crate::icon::window_icon())
             .with_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
         #[cfg(target_os = "linux")]
@@ -160,13 +177,35 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let webview = builder.build(&window);
         match webview {
-            Ok(webview) => self.manager = Some(Manager { webview, window }),
+            Ok(webview) => self.manager = Some(Manager { webview, window, size }),
             Err(e) => self.toast(&format!("Cannot open the Bookmark Manager: {e}"), true),
         }
     }
 
     pub(crate) fn close_manager(&mut self) {
+        self.save_settings();
         self.manager = None;
+    }
+
+    /// Notes the manager's size, unless maximized or minimized.
+    pub(crate) fn manager_resized(&mut self) {
+        if let Some(m) = &mut self.manager
+            && !m.window.is_maximized()
+            && !m.window.is_minimized()
+        {
+            m.size = m.window.inner_size().to_logical(m.window.scale_factor());
+        }
+    }
+
+    /// The manager's window as it is now, if it is open; else as last saved,
+    /// here or in another doqup.
+    pub(crate) fn manager_window(&self) -> Option<WindowState> {
+        match &self.manager {
+            Some(m) => {
+                WindowState { width: m.size.width, height: m.size.height, maximized: m.window.is_maximized() }.sane()
+            }
+            None => saved_manager_window(self.settings.manager_window),
+        }
     }
 
     fn manager_js(&self, script: &str) {
