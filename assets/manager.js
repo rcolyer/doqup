@@ -545,6 +545,72 @@
     });
   }
 
+  // ---- Right-click menu ---------------------------------------------------
+  // The web view's own menu (Back, Reload…) has no place here: a bookmark
+  // gets a menu with Delete, and anything else nothing.
+
+  // The row the menu is for, and its tooltip, which would cover the menu.
+  let contextRow = null, contextTitle = '';
+
+  function hideContext() {
+    $('context').hidden = true;
+    $('context-delete').onclick = null;
+    if (contextRow) contextRow.title = contextTitle;
+    contextRow = null;
+  }
+
+  function initContext() {
+    const menu = $('context');
+    document.addEventListener('contextmenu', (e) => {
+      e.preventDefault();
+      hideContext();
+      // As for clicks below: the element at the pointer.
+      const at = document.elementFromPoint(e.clientX, e.clientY) || e.target;
+      const row = at.closest && at.closest('#tree .row.bookmark');
+      if (!row || !$('confirm').hidden) return;
+      const id = Number(row.dataset.id);
+      const found = find(id);
+      if (!found) return;
+      select(id);
+      const shown = rowElement(id);
+      if (shown) { contextRow = shown; contextTitle = shown.title; shown.title = ''; }
+      $('context-delete').onclick = () => { hideContext(); deleteEntry(found.item); };
+      menu.hidden = false;
+      // At the pointer, kept inside the window.
+      const x = Math.min(e.clientX, window.innerWidth - menu.offsetWidth - 4);
+      const y = Math.min(e.clientY, window.innerHeight - menu.offsetHeight - 4);
+      menu.style.left = `${Math.max(0, x)}px`;
+      menu.style.top = `${Math.max(0, y)}px`;
+      $('context-delete').focus();
+    });
+    // By where the pointer is, not the event's target, which can still be
+    // the element under the pointer before it last moved.
+    const inside = (e, box) => {
+      const r = box.getBoundingClientRect();
+      return e.clientX >= r.left && e.clientX < r.right && e.clientY >= r.top && e.clientY < r.bottom;
+    };
+    document.addEventListener('pointerdown', (e) => {
+      if (menu.hidden) return;
+      if (!inside(e, menu)) return hideContext();
+      e.preventDefault();
+      e.stopPropagation();
+    }, true);
+    document.addEventListener('pointerup', (e) => {
+      if (menu.hidden || e.button !== 0 || !inside(e, $('context-delete'))) return;
+      e.preventDefault();
+      e.stopPropagation();
+      $('context-delete').click();
+    }, true);
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'Escape' && !menu.hidden) { e.stopImmediatePropagation(); hideContext(); }
+      // Reloading would leave the window blank, as the page is not a file.
+      if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) e.preventDefault();
+    }, true);
+    window.addEventListener('blur', hideContext);
+    window.addEventListener('resize', hideContext);
+    $('tree').addEventListener('scroll', hideContext);
+  }
+
   // ---- Toolbar and the Add form -----------------------------------------
 
   // The folder that new entries go into: the selected folder, or the
@@ -601,6 +667,7 @@
       }
     });
     initSplit();
+    initContext();
     send({ cmd: 'ready' });
   });
 
