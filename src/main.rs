@@ -15,6 +15,7 @@ mod menu;
 mod pandoc;
 mod pdf;
 mod render;
+mod reveal;
 mod serve;
 mod settings;
 
@@ -144,6 +145,8 @@ enum Ipc {
         command: String,
         launch: bool,
     },
+    /// Show the document in the system's file browser.
+    BrowseLocation,
     Print,
     ExportPdf,
     Quit,
@@ -584,6 +587,14 @@ impl App {
         );
     }
 
+    /// Opens the system's file browser at the document's folder.
+    fn browse_location(&mut self) {
+        let Some(doc) = self.doc.clone() else { return };
+        if let Err(e) = reveal::reveal(&doc) {
+            self.toast(&format!("Cannot open the file browser: {e}"), true);
+        }
+    }
+
     fn follow_link(&mut self, href: &str) {
         if let Some((path, anchor)) = serve::file_for_url(href) {
             if path.is_dir() {
@@ -991,6 +1002,7 @@ impl App {
             Ipc::Open => self.command(menu::OPEN, control_flow),
             Ipc::Reload => self.command(menu::RELOAD, control_flow),
             Ipc::Edit => self.command(menu::EDIT, control_flow),
+            Ipc::BrowseLocation => self.browse_location(),
             Ipc::Preferences => self.command(menu::PREFERENCES, control_flow),
             Ipc::SetEditor { command, launch } => {
                 let command = command.trim().to_string();

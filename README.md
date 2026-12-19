@@ -33,6 +33,9 @@ These show [`examples/code.md`](examples/code.md) and
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.
+- **The document's name**, at the right of the toolbar, shows its full path when you hover
+  over it. Right-click it to **Copy Full Path**, or to **Browse File Location**, which opens
+  the system's file browser at its folder with the file selected.
 - **Open Link in New Window**, in a link's right-click menu, opens a Markdown document in a
   second window, at the section the link names.
 - **Bookmarks** (Ctrl+D to add) save the whole browsing state: the document and exactly

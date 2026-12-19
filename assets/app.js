@@ -455,6 +455,11 @@ window.MathJax = {
   }
 
   async function onNameMenuClick(event) {
+    if (event.target.closest('button[data-browse]')) {
+      hideNameMenu();
+      send({ cmd: 'browse_location' });
+      return;
+    }
     if (!event.target.closest('button[data-copy]')) return;
     hideNameMenu();
     const path = document.getElementById('doc-name').dataset.path;
