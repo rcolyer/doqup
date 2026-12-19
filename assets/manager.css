@@ -50,10 +50,20 @@ label { display: inline-flex; align-items: center; gap: 6px; }
 
 main { flex: 1; display: flex; min-height: 0; }
 #tree {
-  flex: 1 1 55%; overflow: auto; padding: 4px 0; border-right: 1px solid var(--border);
+  /* Its share of the width is set by the divider (manager.js). */
+  flex: 0 1 55%; min-width: 180px; overflow: auto; padding: 4px 0;
   outline: none; position: relative;
 }
-#details { flex: 1 1 45%; overflow: auto; padding: 10px 14px; min-width: 240px; }
+#split {
+  flex: none; width: 6px; margin: 0 -2px; position: relative; z-index: 1; cursor: col-resize;
+  background: linear-gradient(var(--border), var(--border)) center / 1px 100% no-repeat;
+  outline: none; touch-action: none;
+}
+#split:hover, #split:focus-visible, #split.dragging {
+  background: linear-gradient(var(--accent), var(--accent)) center / 2px 100% no-repeat;
+}
+main.resizing { cursor: col-resize; user-select: none; }
+#details { flex: 1 1 0; overflow: auto; padding: 10px 14px; min-width: 260px; }
 
 .row {
   display: flex; align-items: center; gap: 6px; height: 28px; padding-right: 8px;

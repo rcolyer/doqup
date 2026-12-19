@@ -532,7 +532,7 @@ impl App {
             maximized: self.window.is_maximized(),
         }
         .sane();
-        self.settings.manager_window = self.manager_window();
+        (self.settings.manager_window, self.settings.manager_split) = self.manager_settings();
         if let Some(path) = Settings::path()
             && let Err(e) = self.settings.save_to(&path)
         {

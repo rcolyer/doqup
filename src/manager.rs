@@ -34,9 +34,21 @@ pub struct Manager {
 const MIN_WIDTH: f64 = 560.0;
 const MIN_HEIGHT: f64 = 360.0;
 
-/// The manager's window in the settings file now, else `fallback`.
-fn saved_manager_window(fallback: Option<WindowState>) -> Option<WindowState> {
-    Settings::path().map(|p| Settings::load_from(&p)).and_then(|s| s.manager_window).or(fallback)
+/// The share of the width the list takes, unless the user moves the divider.
+const SPLIT: f64 = 0.55;
+
+/// A share of the width the list may take: the page keeps both panes wide
+/// enough besides.
+fn split(ratio: f64) -> Option<f64> {
+    (ratio.is_finite() && (0.1..=0.9).contains(&ratio)).then_some(ratio)
+}
+
+/// The manager's window and divider in the settings file now, else
+/// `fallback`'s.
+fn saved_manager(fallback: &Settings) -> (Option<WindowState>, Option<f64>) {
+    let file = Settings::path().map(|p| Settings::load_from(&p));
+    let file = file.as_ref().unwrap_or(fallback);
+    (file.manager_window.or(fallback.manager_window), file.manager_split.or(fallback.manager_split))
 }
 
 impl Manager {
@@ -92,10 +104,17 @@ enum Msg {
     Open {
         id: u64,
     },
+    /// The divider moved: the list takes `ratio` of the width.
+    Split {
+        ratio: f64,
+    },
 }
 
-fn page(dark: bool) -> String {
-    HTML.replace("{{THEME}}", if dark { "dark" } else { "light" }).replace("{{CSS}}", CSS).replace("{{JS}}", JS)
+fn page(dark: bool, split: f64) -> String {
+    HTML.replace("{{THEME}}", if dark { "dark" } else { "light" })
+        .replace("{{SPLIT}}", &format!("{:.4}", split))
+        .replace("{{CSS}}", CSS)
+        .replace("{{JS}}", JS)
 }
 
 /// A path typed in by hand: `~/` is the home folder; anything else must
@@ -132,8 +151,9 @@ impl App {
         }
         let dark = self.dark.load(Ordering::Relaxed);
         // As last left, here or in another doqup.
-        self.settings.manager_window = saved_manager_window(self.settings.manager_window);
+        (self.settings.manager_window, self.settings.manager_split) = saved_manager(&self.settings);
         let saved = self.settings.manager_window.and_then(WindowState::sane);
+        let ratio = self.settings.manager_split.and_then(split).unwrap_or(SPLIT);
         let size = saved.map(|w| LogicalSize::new(w.width, w.height)).unwrap_or(LogicalSize::new(820.0, 560.0));
         let builder = WindowBuilder::new()
             .with_title("Bookmark Manager — doqup")
@@ -159,7 +179,7 @@ impl App {
         window.set_background_color(Some(background(dark)));
         let proxy = self.proxy.clone();
         let builder = WebViewBuilder::new()
-            .with_html(page(dark))
+            .with_html(page(dark, ratio))
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::ManagerIpc(req.into_body()));
             })
@@ -197,14 +217,15 @@ impl App {
         }
     }
 
-    /// The manager's window as it is now, if it is open; else as last saved,
-    /// here or in another doqup.
-    pub(crate) fn manager_window(&self) -> Option<WindowState> {
+    /// The manager's window and divider as they are now, if it is open;
+    /// else as last saved, here or in another doqup.
+    pub(crate) fn manager_settings(&self) -> (Option<WindowState>, Option<f64>) {
         match &self.manager {
-            Some(m) => {
-                WindowState { width: m.size.width, height: m.size.height, maximized: m.window.is_maximized() }.sane()
-            }
-            None => saved_manager_window(self.settings.manager_window),
+            Some(m) => (
+                WindowState { width: m.size.width, height: m.size.height, maximized: m.window.is_maximized() }.sane(),
+                self.settings.manager_split,
+            ),
+            None => saved_manager(&self.settings),
         }
     }
 
@@ -329,6 +350,12 @@ impl App {
         };
         match msg {
             Msg::Ready => self.manager_state(None, false),
+            Msg::Split { ratio } => {
+                if let Some(ratio) = split(ratio) {
+                    self.settings.manager_split = Some(ratio);
+                    self.save_settings();
+                }
+            }
             Msg::Move { id, target, place } => {
                 self.manager_edit(|_, list| {
                     if list.move_item(id, target, place) {

@@ -25,8 +25,10 @@
 
 <div id="error" role="alert" hidden></div>
 
-<main>
+<main data-split="{{SPLIT}}">
   <div id="tree" tabindex="0" role="tree" aria-label="Bookmarks"></div>
+  <div id="split" tabindex="0" role="separator" aria-orientation="vertical" aria-controls="tree"
+    aria-label="Divider between the list and the details" title="Drag to resize; double-click for the usual widths"></div>
   <section id="details"></section>
 </main>
 

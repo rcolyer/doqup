@@ -486,6 +486,64 @@
       el('div', { className: 'actions' }, open, del));
   }
 
+  // ---- Divider between the list and the details ---------------------------
+  // The list's share of the width; Rust keeps it in the settings.
+  const SPLIT = 0.55, MIN_TREE = 180, MIN_DETAILS = 260;
+  let split = SPLIT;
+
+  // The share `r`, kept where both panes have their least width.
+  function clampSplit(r) {
+    const w = document.querySelector('main').clientWidth;
+    const lo = Math.max(0.1, MIN_TREE / w), hi = Math.min(0.9, 1 - MIN_DETAILS / w);
+    return lo > hi ? r : Math.min(Math.max(r, lo), hi);
+  }
+
+  function setSplit(r, save) {
+    split = Math.min(Math.max(r, 0.1), 0.9);
+    $('tree').style.flexBasis = `${(split * 100).toFixed(2)}%`;
+    $('split').setAttribute('aria-valuenow', String(Math.round(split * 100)));
+    if (save) send({ cmd: 'split', ratio: split });
+  }
+
+  function initSplit() {
+    const main = document.querySelector('main'), bar = $('split');
+    const given = Number(main.dataset.split);
+    setSplit(given > 0 && given < 1 ? given : SPLIT, false);
+    bar.setAttribute('aria-valuemin', '10');
+    bar.setAttribute('aria-valuemax', '90');
+    let dragging = false;
+    const at = (e) => {
+      const box = main.getBoundingClientRect();
+      return clampSplit((e.clientX - box.left) / box.width);
+    };
+    bar.addEventListener('pointerdown', (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      bar.focus();
+      dragging = true;
+      bar.setPointerCapture(e.pointerId);
+      bar.classList.add('dragging');
+      main.classList.add('resizing');
+    });
+    bar.addEventListener('pointermove', (e) => { if (dragging) setSplit(at(e), false); });
+    const end = (e) => {
+      if (!dragging) return;
+      dragging = false;
+      bar.classList.remove('dragging');
+      main.classList.remove('resizing');
+      setSplit(at(e), true);
+    };
+    bar.addEventListener('pointerup', end);
+    bar.addEventListener('pointercancel', end);
+    bar.addEventListener('dblclick', () => setSplit(clampSplit(SPLIT), true));
+    bar.addEventListener('keydown', (e) => {
+      const step = { ArrowLeft: -0.02, ArrowRight: 0.02 }[e.key];
+      if (step === undefined) return;
+      e.preventDefault();
+      setSplit(clampSplit(split + step), true);
+    });
+  }
+
   // ---- Toolbar and the Add form -----------------------------------------
 
   // The folder that new entries go into: the selected folder, or the
@@ -540,6 +598,7 @@
         if (!(e.target.parentElement && e.target.parentElement.closest('.path, #error'))) e.preventDefault();
       }
     });
+    initSplit();
     send({ cmd: 'ready' });
   });
 
