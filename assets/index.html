@@ -29,7 +29,15 @@
   <span class="sep"></span>
   <button type="button" data-cmd="print" title="Print ({{MOD}}+P)">Print…</button>
   <button type="button" data-cmd="export_pdf" title="Export as PDF ({{MOD}}+Shift+E)">Export PDF…</button>
+  <button type="button" id="find-open" class="nav-btn" aria-label="Find" title="Find in this document ({{MOD}}+F)" aria-expanded="false" aria-controls="find-bar"><svg viewBox="0 0 16 16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.25"/><path d="m10 10 4 4"/></svg></button>
   <span id="doc-name"{{PATH}}>{{NAME}}</span>
+  <div id="find-bar" role="search" hidden>
+    <input id="find-text" type="text" spellcheck="false" autocomplete="off" placeholder="Find in document" aria-label="Find in document">
+    <span id="find-count" aria-live="polite"></span>
+    <button type="button" id="find-prev" class="nav-btn" aria-label="Previous match" title="Previous match (Shift+Enter)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 10 5-5 5 5"/></svg></button>
+    <button type="button" id="find-next" class="nav-btn" aria-label="Next match" title="Next match (Enter)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m3 6 5 5 5-5"/></svg></button>
+    <button type="button" id="find-close" class="nav-btn" aria-label="Close" title="Close (Esc)"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="m4 4 8 8M12 4l-8 8"/></svg></button>
+  </div>
 </nav>
 <main id="content" class="markdown-body"{{VIEW}}>{{CONTENT}}</main>
 <div id="path-tip" role="tooltip" hidden></div>

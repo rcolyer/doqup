@@ -1,0 +1,19 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="{{THEME}}">
+<head>
+<meta charset="utf-8">
+<title>Find in Repo</title>
+<style>{{CSS}}</style>
+</head>
+<body>
+<form id="bar" role="search">
+  <input id="query" type="text" spellcheck="false" autocomplete="off"
+    placeholder="Text to find in the repository's Markdown files" aria-label="Text to find">
+  <button id="go" type="submit" class="primary">Search</button>
+</form>
+<p id="where"></p>
+<div id="results" role="listbox" aria-label="Matching lines" tabindex="0"></div>
+<footer id="status" role="status"></footer>
+<script>{{JS}}</script>
+</body>
+</html>

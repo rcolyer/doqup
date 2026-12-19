@@ -6,6 +6,7 @@
   --border: #d1d9e0;
   --link: #0969da;
   --mark: #fff8c5;
+  --find: #ffe58f; --find-current: #ff9632;
   --toolbar-bg: #f6f8fa;
   --logo-ink: #1a3549;
   --note: #0969da; --tip: #1a7f37; --important: #8250df; --warning: #9a6700; --caution: #cf222e;
@@ -17,6 +18,7 @@
     color-scheme: dark;
     --fg: #e6edf3; --muted: #9198a1; --bg: #0d1117; --subtle-bg: #151b23;
     --border: #3d444d; --link: #4493f8; --mark: #bb800926; --toolbar-bg: #151b23;
+    --find: #6e5a1a; --find-current: #ffa657;
     --logo-ink: #e6edf3;
     --note: #4493f8; --tip: #3fb950; --important: #ab7df8; --warning: #d29922; --caution: #f85149;
   }
@@ -52,6 +54,29 @@ body {
 #toolbar .nav-btn[aria-disabled="true"]:hover { background: var(--bg); }
 #toolbar label { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; padding: 0 4px; }
 #toolbar .sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
+#toolbar #find-open[aria-expanded="true"] { background: var(--subtle-bg); }
+
+/* The find bar drops down from the toolbar's right-hand end. */
+#find-bar {
+  position: absolute; top: calc(100% + 4px); right: 12px; z-index: 11;
+  display: flex; align-items: center; gap: 4px; padding: 6px;
+  background: var(--bg); border: 1px solid var(--border); border-radius: 8px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.18);
+}
+#find-bar[hidden] { display: none; }
+#find-text {
+  width: 220px; font: inherit; color: var(--fg); background: var(--bg);
+  border: 1px solid var(--border); border-radius: 6px; padding: 3px 8px; user-select: text;
+}
+#find-text:focus { outline: 2px solid var(--find-current); outline-offset: -1px; }
+#find-bar.none #find-text { outline-color: #cf222e; background: rgba(207, 34, 46, 0.08); }
+#find-count { min-width: 44px; text-align: center; color: var(--muted); font-variant-numeric: tabular-nums; }
+#toolbar #find-bar .nav-btn { border-color: transparent; background: none; }
+#toolbar #find-bar .nav-btn:hover { background: var(--subtle-bg); }
+#toolbar #find-bar .nav-btn:disabled { opacity: 0.35; cursor: default; background: none; }
+mark.doqup-find { background: var(--find); color: inherit; border-radius: 2px; }
+mark.doqup-find.current { background: var(--find-current); color: #000; }
+
 #doc-name { margin-left: auto; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 40%; }
 
 .context-menu {
@@ -237,6 +262,7 @@ body {
 @page { margin: 18mm 16mm; }
 @media print {
   #toolbar, #toast, .context-menu, #path-tip, .modal { display: none !important; }
+  mark.doqup-find { background: none !important; color: inherit !important; }
   html, body { background: #fff; color: #000; }
   .markdown-body { max-width: none; padding: 0; font-size: 11pt; orphans: 3; widows: 3; }
   .markdown-body a.anchor { display: none; }

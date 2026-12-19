@@ -21,6 +21,8 @@ pub struct Settings {
     pub manager_window: Option<WindowState>,
     /// The share of the Bookmark Manager's width its list takes.
     pub manager_split: Option<f64>,
+    /// The Find in Repo window.
+    pub finder_window: Option<WindowState>,
     /// The command line that opens a document for editing; `%s` is its path.
     pub editor: Option<String>,
 }
@@ -36,6 +38,7 @@ impl Default for Settings {
             window: None,
             manager_window: None,
             manager_split: None,
+            finder_window: None,
             editor: None,
         }
     }
@@ -108,6 +111,7 @@ mod tests {
             window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true }),
             manager_window: Some(WindowState { width: 700.0, height: 500.0, maximized: false }),
             manager_split: Some(0.4),
+            finder_window: Some(WindowState { width: 600.0, height: 400.0, maximized: true }),
             editor: Some("gvim %s".into()),
         };
         s.save_to(&path).unwrap();

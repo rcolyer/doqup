@@ -265,6 +265,8 @@ window.MathJax = {
     if (gen !== generation) return;
     // Math and images have their sizes now.
     markTables(content);
+    // New text under an open find bar: its matches, without moving the view.
+    if (findOpen()) runFind(true);
     send({ cmd: 'rendered' });
   }
 
@@ -760,12 +762,265 @@ window.MathJax = {
     }
     let cmd = null;
     if (event.shiftKey && key === 'e') cmd = 'export_pdf';
+    else if (event.shiftKey && key === 'f') cmd = 'find_repo';
+    else if (!event.shiftKey && key === 'f') cmd = 'find';
     else if (!event.shiftKey || key === '+') cmd = map[key] || null;
     if (event.key === 'F5') cmd = 'reload';
     if (cmd) {
       event.preventDefault();
       send({ cmd });
     }
+  }
+
+  // ---- Find in the document ---------------------------------------------
+  // Matches are wrapped in <mark class="doqup-find">; a match that runs
+  // across elements (into bold text, say) has a mark in each. A query
+  // matches whatever the case, and any white space in it matches any white
+  // space in the text, as Find in Repo does (search.rs). Rust keeps the last
+  // query while doqup runs, so it is there again after a page load.
+  let findQuery = '';
+  let findMarks = [];
+  let findIndex = -1;
+  let findTimer = null;
+  // Where the view was when the bar opened: typing finds from there on.
+  let findFrom = 0;
+
+  const FIND_SKIP = 'script, style, svg, mjx-container, mjx-assistive-mml, .find-skip';
+  const FIND_BLOCK = 'p, li, dt, dd, td, th, h1, h2, h3, h4, h5, h6, pre, blockquote, figcaption, caption, ' +
+    'summary, header, div, section, article, table, ul, ol, dl';
+
+  function findPattern(query) {
+    const words = query.trim().split(/\s+/).filter(Boolean)
+      .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+    return words.length ? new RegExp(words.join('\\s+'), 'giu') : null;
+  }
+
+  function findOpen() {
+    return !document.getElementById('find-bar').hidden;
+  }
+
+  function clearFindMarks() {
+    const parents = new Set();
+    for (const parts of findMarks) {
+      for (const mark of parts) {
+        const parent = mark.parentNode;
+        if (!parent) continue;
+        while (mark.firstChild) parent.insertBefore(mark.firstChild, mark);
+        parent.removeChild(mark);
+        parents.add(parent);
+      }
+    }
+    for (const p of parents) p.normalize();
+    findMarks = [];
+    findIndex = -1;
+  }
+
+  // Marks every match of `query` in the document; returns how many.
+  function markMatches(query) {
+    clearFindMarks();
+    const re = findPattern(query);
+    const content = document.getElementById('content');
+    if (!re) return 0;
+    const walker = document.createTreeWalker(content, NodeFilter.SHOW_TEXT, {
+      acceptNode(node) {
+        const el = node.parentElement;
+        return !node.nodeValue || (el && el.closest(FIND_SKIP)) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+      },
+    });
+    // The document's text, with a NUL between blocks so no match spans two.
+    const nodes = [];
+    let text = '';
+    let lastBlock = null;
+    for (let node; (node = walker.nextNode());) {
+      const block = node.parentElement.closest(FIND_BLOCK);
+      if (nodes.length && block !== lastBlock) text += '\0';
+      lastBlock = block;
+      nodes.push({ node, start: text.length });
+      text += node.nodeValue;
+    }
+    const found = [];
+    for (let m; (m = re.exec(text)) && found.length < 10000;) {
+      if (!m[0]) { re.lastIndex++; continue; }
+      found.push([m.index, m.index + m[0].length]);
+    }
+    findMarks = found.map(() => []);
+    let k = 0;
+    for (const { node, start } of nodes) {
+      const end = start + node.nodeValue.length;
+      while (k < found.length && found[k][1] <= start) k++;
+      const parts = [];
+      for (let j = k; j < found.length && found[j][0] < end; j++) {
+        parts.push([Math.max(found[j][0], start) - start, Math.min(found[j][1], end) - start, j]);
+      }
+      // From the end, so the text before stays where it was.
+      for (let i = parts.length - 1; i >= 0; i--) {
+        const [a, b, j] = parts[i];
+        if (b < node.nodeValue.length) node.splitText(b);
+        const piece = a > 0 ? node.splitText(a) : node;
+        const mark = document.createElement('mark');
+        mark.className = 'doqup-find';
+        piece.parentNode.replaceChild(mark, piece);
+        mark.appendChild(piece);
+        findMarks[j].push(mark);
+      }
+    }
+    return found.length;
+  }
+
+  function updateFindCount() {
+    const n = findMarks.length;
+    const has = findQuery.trim() !== '';
+    document.getElementById('find-count').textContent = has ? `${n ? findIndex + 1 : 0}/${n}` : '';
+    document.getElementById('find-bar').classList.toggle('none', has && n === 0);
+    document.getElementById('find-prev').disabled = n === 0;
+    document.getElementById('find-next').disabled = n === 0;
+  }
+
+  // Makes match `i` the current one, in the middle of the view if `show`.
+  function showMatch(i, show = true) {
+    for (const m of findMarks[findIndex] || []) m.classList.remove('current');
+    findIndex = findMarks.length ? (i + findMarks.length) % findMarks.length : -1;
+    const parts = findMarks[findIndex] || [];
+    for (const m of parts) m.classList.add('current');
+    if (show && parts.length) {
+      held = null;
+      parts[0].scrollIntoView({ block: 'center', inline: 'nearest' });
+    }
+    updateFindCount();
+  }
+
+  // The first match at or below `y` in the document, else the first.
+  function matchFrom(y) {
+    const top = document.documentElement.getBoundingClientRect().top;
+    const i = findMarks.findIndex((parts) => parts[0].getBoundingClientRect().top - top >= y - 1);
+    return i < 0 ? 0 : i;
+  }
+
+  // Searches again for what is in the box: from where the bar opened, or,
+  // with `stay`, without moving the view (the document changed under it).
+  function runFind(stay) {
+    clearTimeout(findTimer);
+    findTimer = null;
+    const n = markMatches(findQuery);
+    if (!n) return updateFindCount();
+    if (stay) showMatch(matchFrom(scrolledTo() + toolbarHeight()), false);
+    else showMatch(matchFrom(findFrom));
+  }
+
+  function toolbarHeight() {
+    return document.getElementById('toolbar').offsetHeight;
+  }
+
+  function onFindInput() {
+    findQuery = document.getElementById('find-text').value;
+    send({ cmd: 'find_text', text: findQuery });
+    clearTimeout(findTimer);
+    findTimer = setTimeout(() => runFind(false), 150);
+  }
+
+  function findStep(dir) {
+    if (!findOpen()) openFind();
+    if (findTimer) runFind(false);
+    if (!findMarks.length) return;
+    showMatch(findIndex + dir);
+  }
+
+  function openFind() {
+    hideMenus();
+    const bar = document.getElementById('find-bar');
+    const box = document.getElementById('find-text');
+    const wasOpen = findOpen();
+    bar.hidden = false;
+    document.getElementById('find-open').setAttribute('aria-expanded', 'true');
+    box.value = findQuery;
+    box.focus();
+    box.select();
+    if (wasOpen) return;
+    findFrom = scrolledTo() + toolbarHeight();
+    if (findQuery.trim()) runFind(false);
+    else updateFindCount();
+  }
+
+  function closeFind() {
+    clearTimeout(findTimer);
+    findTimer = null;
+    clearFindMarks();
+    document.getElementById('find-bar').hidden = true;
+    document.getElementById('find-open').setAttribute('aria-expanded', 'false');
+    updateFindCount();
+  }
+
+  function setFindText(text) {
+    findQuery = text || '';
+    if (findOpen()) document.getElementById('find-text').value = findQuery;
+  }
+
+  // The words of `s`, for comparing a line of Markdown with a block.
+  function wordsOf(s) {
+    return new Set((s.toLowerCase().match(/[\p{L}\p{N}]+/gu) || []));
+  }
+
+  // From Find in Repo: shows `query`'s match that is match `occurrence` of
+  // `total` in the Markdown source, on a line reading `line`. The page may
+  // hold fewer or more (a match in a link's address is not shown; a title
+  // block is), so with another count the match whose block shares the most
+  // words with the line wins, the one in the same place in order breaking
+  // ties.
+  function findAt(req) {
+    findQuery = req.query;
+    openFind();
+    document.getElementById('find-text').value = findQuery;
+    const n = markMatches(findQuery);
+    if (!n) {
+      updateFindCount();
+      const lines = Math.max(1, req.lines || 1);
+      const max = document.documentElement.scrollHeight - window.innerHeight;
+      window.scrollTo(0, max * (req.lineNo - 1) / lines);
+      toast('The match is not in the page as shown (it may be in a link address or markup)', false);
+      return;
+    }
+    let best = Math.min(req.occurrence, n - 1);
+    if (n !== req.total) {
+      const want = wordsOf(req.line);
+      const expected = req.total > 1 ? req.occurrence * (n - 1) / (req.total - 1) : 0;
+      let bestScore = -1;
+      findMarks.forEach((parts, i) => {
+        const block = parts[0].closest(FIND_BLOCK) || parts[0].parentElement;
+        const have = wordsOf(block.textContent);
+        let shared = 0;
+        for (const w of want) if (have.has(w)) shared++;
+        const score = shared / Math.max(1, want.size) - Math.abs(i - expected) / (n * 1000);
+        if (score > bestScore) { bestScore = score; best = i; }
+      });
+    }
+    showMatch(best);
+  }
+
+  function initFind() {
+    const box = document.getElementById('find-text');
+    document.getElementById('find-open').addEventListener('click', () => (findOpen() ? closeFind() : openFind()));
+    document.getElementById('find-prev').addEventListener('click', () => findStep(-1));
+    document.getElementById('find-next').addEventListener('click', () => findStep(1));
+    document.getElementById('find-close').addEventListener('click', closeFind);
+    box.addEventListener('input', onFindInput);
+    box.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        findStep(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        closeFind();
+      }
+    });
+    document.addEventListener('keydown', (e) => {
+      const ctrl = e.ctrlKey || e.metaKey;
+      if (e.key === 'F3' || (ctrl && !e.altKey && e.key.toLowerCase() === 'g')) {
+        e.preventDefault();
+        findStep(e.shiftKey ? -1 : 1);
+      } else if (e.key === 'Escape' && findOpen() && !editorDialogOpen()) {
+        closeFind();
+      }
+    });
   }
 
   // Keep #target jumps clear of the sticky toolbar, whatever its height.
@@ -782,6 +1037,7 @@ window.MathJax = {
     trackToolbarHeight();
     holdHeading();
     initEditorDialog();
+    initFind();
     document.querySelectorAll('#toolbar button[data-cmd]').forEach((b) => {
       b.addEventListener('click', () => send({ cmd: b.dataset.cmd }));
     });
@@ -847,5 +1103,8 @@ window.MathJax = {
     document.documentElement.dataset.theme = dark ? 'dark' : 'light';
   }
 
-  window.doqup = { setContent, setFlavor, setTheme, setHistory, setNav, restore, capture, showEditorDialog, toast };
+  window.doqup = {
+    setContent, setFlavor, setTheme, setHistory, setNav, restore, capture, showEditorDialog, toast,
+    openFind, setFindText, findAt,
+  };
 })();

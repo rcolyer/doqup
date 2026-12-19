@@ -1,0 +1,146 @@
+// The Find in Repo window's page. Rust (finder.rs) runs each search and
+// hands back the matching lines; choosing one asks Rust to open it.
+(function () {
+  'use strict';
+
+  const send = (msg) => { if (window.ipc) window.ipc.postMessage(JSON.stringify(msg)); };
+  const $ = (id) => document.getElementById(id);
+  const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
+
+  // From Rust: the repository and the last query.
+  const init = /*{{STATE}}*/null || { root: '', name: '', query: '' };
+  // The query the listed results are for, which Open looks for again.
+  let shownQuery = '';
+
+  function message(text, error) {
+    $('status').textContent = text;
+    $('status').classList.toggle('error', !!error);
+  }
+
+  function setRoot(state) {
+    const where = $('where');
+    where.replaceChildren('Markdown files in ', el('b', { textContent: state.name }), ` (${state.root})`);
+    document.title = `Find in ${state.name}`;
+    focusQuery();
+    if ($('query').value.trim()) search();
+  }
+
+  function focusQuery() {
+    $('query').focus();
+    $('query').select();
+  }
+
+  function search() {
+    const query = $('query').value;
+    if (!query.trim()) return;
+    message('Searching…');
+    send({ cmd: 'search', query });
+    shownQuery = query;
+  }
+
+  // A line's text with its matches marked; `ranges` count UTF-16 units.
+  function marked(text, ranges) {
+    const out = [];
+    let at = 0;
+    for (const [a, b] of ranges) {
+      if (a > at) out.push(text.slice(at, a));
+      out.push(el('mark', { textContent: text.slice(a, b) }));
+      at = b;
+    }
+    out.push(text.slice(at));
+    return out;
+  }
+
+  function results(answer) {
+    const list = $('results');
+    list.replaceChildren();
+    if (answer.empty) return message('');
+    const r = answer.results;
+    const s = (n, one, many) => `${n} ${n === 1 ? one : many}`;
+    if (!r.files.length) {
+      list.append(el('p', { className: 'empty', textContent: `No matches in ${s(r.searched, 'Markdown file', 'Markdown files')}.` }));
+      return message('');
+    }
+    for (const file of r.files) {
+      const head = el('div', { className: 'file', title: file.path });
+      head.append(el('span', { textContent: file.rel }), el('span', { className: 'count', textContent: s(file.total, 'match', 'matches') }));
+      list.append(head);
+      for (const hit of file.hits) {
+        const row = el('div', { className: 'hit', title: `${file.rel}, line ${hit.line}` });
+        row.setAttribute('role', 'option');
+        row.dataset.path = file.path;
+        row.dataset.occurrence = hit.occurrence;
+        const text = el('span', { className: 'text' });
+        text.append(...marked(hit.text, hit.ranges));
+        row.append(el('span', { className: 'no', textContent: hit.line }), text);
+        list.append(row);
+      }
+    }
+    let summary = `${s(r.matches, 'match', 'matches')} in ${s(r.files.length, 'file', 'files')}` +
+      ` (${s(r.searched, 'Markdown file', 'Markdown files')} searched)`;
+    if (r.truncated) summary += '; only the first 2000 lines are listed';
+    message(summary + '. Click a line to open it.');
+  }
+
+  function rows() {
+    return Array.from(document.querySelectorAll('#results .hit'));
+  }
+
+  function select(row) {
+    for (const r of document.querySelectorAll('#results .hit.selected')) r.classList.remove('selected');
+    if (!row) return;
+    row.classList.add('selected');
+    row.scrollIntoView({ block: 'nearest' });
+  }
+
+  function open(row) {
+    select(row);
+    send({ cmd: 'open', path: row.dataset.path, query: shownQuery, occurrence: Number(row.dataset.occurrence) });
+  }
+
+  function setTheme(dark) {
+    document.documentElement.dataset.theme = dark ? 'dark' : 'light';
+  }
+
+  document.addEventListener('DOMContentLoaded', () => {
+    $('query').value = init.query || '';
+    $('bar').addEventListener('submit', (e) => { e.preventDefault(); search(); });
+    $('results').addEventListener('click', (e) => {
+      const row = e.target.closest('.hit');
+      if (row) open(row);
+    });
+    $('query').addEventListener('keydown', (e) => {
+      if (e.key === 'ArrowDown' && rows().length) {
+        e.preventDefault();
+        $('results').focus();
+        select(rows()[0]);
+      }
+    });
+    $('results').addEventListener('keydown', (e) => {
+      const all = rows();
+      const at = all.findIndex((r) => r.classList.contains('selected'));
+      if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+        e.preventDefault();
+        const next = at + (e.key === 'ArrowDown' ? 1 : -1);
+        if (next < 0) return focusQuery();
+        select(all[Math.min(next, all.length - 1)]);
+      } else if (e.key === 'Enter' && at >= 0) {
+        e.preventDefault();
+        open(all[at]);
+      }
+    });
+    // The web view's own menu (Back, Reload…) and reloading have no place here.
+    document.addEventListener('contextmenu', (e) => {
+      if (!e.target.closest('input')) e.preventDefault();
+    });
+    document.addEventListener('keydown', (e) => {
+      if (e.key === 'F5' || ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'r')) e.preventDefault();
+    }, true);
+    document.addEventListener('selectstart', (e) => {
+      if (!(e.target.closest && e.target.closest('input'))) e.preventDefault();
+    });
+    setRoot(init);
+  });
+
+  window.finder = { results, message, setRoot, focusQuery, setTheme };
+})();

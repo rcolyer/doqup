@@ -14,6 +14,8 @@ pub const OPEN: &str = "open";
 pub const RELOAD: &str = "reload";
 pub const EDIT: &str = "edit";
 pub const PREFERENCES: &str = "preferences";
+pub const FIND: &str = "find";
+pub const FIND_REPO: &str = "find_repo";
 #[cfg(target_os = "linux")]
 pub const ABOUT: &str = "about";
 pub const PRINT: &str = "print";
@@ -40,6 +42,8 @@ pub const BOOKMARK_DELETE: &str = "bookmark_delete:";
 
 pub struct AppMenu {
     menu: Menu,
+    /// Greyed out unless there is a repository to search.
+    pub find_repo: MenuItem,
     pub gfm: CheckMenuItem,
     pub pandoc: CheckMenuItem,
     pub extra: CheckMenuItem,
@@ -217,12 +221,16 @@ impl AppMenu {
         #[cfg(not(target_os = "macos"))]
         file.append_items(&[&sep(), &MenuItem::with_id(QUIT, "&Quit", true, accel("CmdOrCtrl+Q"))]).unwrap();
 
+        let find_repo = MenuItem::with_id(FIND_REPO, "Find in &Repo…", false, accel("CmdOrCtrl+Shift+F"));
         let edit = Submenu::with_items(
             "&Edit",
             true,
             &[
                 &PredefinedMenuItem::copy(None),
                 &PredefinedMenuItem::select_all(None),
+                &sep(),
+                &MenuItem::with_id(FIND, "&Find…", true, accel("CmdOrCtrl+F")),
+                &find_repo,
                 &sep(),
                 &MenuItem::with_id(PREFERENCES, "Pr&eferences…", true, accel("CmdOrCtrl+Comma")),
             ],
@@ -267,7 +275,7 @@ impl AppMenu {
         #[cfg(not(target_os = "macos"))]
         menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
 
-        AppMenu { menu, gfm, pandoc, extra, dark: dark_item, bookmarks, update, update_track, delete }
+        AppMenu { menu, find_repo, gfm, pandoc, extra, dark: dark_item, bookmarks, update, update_track, delete }
     }
 
     /// Lists `entries` in the Bookmarks menu and in its Update and Delete

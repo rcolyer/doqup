@@ -31,6 +31,16 @@ These show [`examples/code.md`](examples/code.md) and
 - **Printing** through the system print dialog, with a print stylesheet.
 - **PDF export** to a file, from the window or the command line.
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
+- **Find** (Edit → Find, Ctrl+F, or the magnifier in the toolbar) highlights every match
+  in the document and steps through them with Enter and Shift+Enter (or F3 / Shift+F3),
+  showing where you are, such as `3/9`. Case does not matter, and a space matches any run
+  of white space, line breaks included.
+- **Find in Repo** (Edit → Find in Repo, Ctrl+Shift+F) searches every Markdown file of
+  the git repository holding the document (with none open, the one holding the current
+  folder; otherwise the item is greyed out). It lists the matching files and lines, and
+  clicking one opens its file in the main window with that match centred and highlighted.
+  Files git ignores are left out. Both Find and Find in Repo remember the last search
+  while doqup runs.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.
 - **The document's name**, at the right of the toolbar, shows its full path when you hover
@@ -101,6 +111,8 @@ the documents in the screenshots above.
 | Open                        | Ctrl+O                 |
 | Reload                      | Ctrl+R                 |
 | Edit md                     | Ctrl+E                 |
+| Find / next / previous      | Ctrl+F / Enter or F3 / Shift+Enter or Shift+F3 |
+| Find in Repo                | Ctrl+Shift+F           |
 | Add bookmark                | Ctrl+D                 |
 | Preferences                 | Ctrl+,                 |
 | Print                       | Ctrl+P                 |
@@ -162,6 +174,8 @@ The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
 | Finding and running editors | `src/editor.rs` |
 | Back and forward history | `src/history.rs` |
 | Bookmarks, and the Bookmark Manager window | `src/bookmarks.rs`, `src/manager.rs`, `assets/manager.*` |
+| Find in Repo: the search, and its window | `src/search.rs`, `src/finder.rs`, `assets/finder.*` |
+| Browse File Location per platform | `src/reveal.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |
 | File dialogs | `src/dialogs.rs` |

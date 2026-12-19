@@ -6,6 +6,7 @@ mod about;
 mod bookmarks;
 mod dialogs;
 mod editor;
+mod finder;
 mod highlight;
 mod history;
 mod icon;
@@ -16,6 +17,7 @@ mod pandoc;
 mod pdf;
 mod render;
 mod reveal;
+mod search;
 mod serve;
 mod settings;
 
@@ -58,6 +60,10 @@ pub enum UserEvent {
     Ipc(String),
     /// A message from the Bookmark Manager's page.
     ManagerIpc(String),
+    /// A message from the Find in Repo page.
+    FinderIpc(String),
+    /// A Find in Repo search's results, by the search's number.
+    FinderResults(u64, serde_json::Value),
     Navigate(String),
     /// "Open Link in New Window" in the link's menu.
     NewWindow(String),
@@ -139,6 +145,12 @@ enum Ipc {
     Reload,
     Edit,
     Preferences,
+    Find,
+    FindRepo,
+    /// What is in the find bar, kept for the next page.
+    FindText {
+        text: String,
+    },
     /// The editor chosen in the editor dialog; `launch`: open the document
     /// with it now.
     SetEditor {
@@ -267,6 +279,16 @@ struct App {
     closing: bool,
     /// The Bookmark Manager window, while open.
     manager: Option<manager::Manager>,
+    /// The Find in Repo window, while open.
+    finder: Option<finder::Finder>,
+    /// The latest Find in Repo search, whose results are wanted.
+    finder_search: u64,
+    /// What was last looked for, in the page and in the repository, kept
+    /// while doqup runs.
+    find_text: String,
+    repo_query: String,
+    /// A match to show once the page has the document (Find in Repo).
+    pending_find: Option<serde_json::Value>,
 }
 
 /// The page background, also given to the window and web view so nothing
@@ -331,6 +353,7 @@ impl App {
             None => "doqup".into(),
         };
         self.window.set_title(&title);
+        self.update_find_repo();
     }
 
     fn js(&self, script: &str) {
@@ -512,6 +535,7 @@ impl App {
         let _ = self.webview.set_background_color(background(dark));
         self.js(&format!("doqup.setTheme({dark})"));
         self.manager_theme(dark);
+        self.finder_theme(dark);
         self.settings.dark = Some(dark);
         self.save_settings();
     }
@@ -536,6 +560,7 @@ impl App {
         }
         .sane();
         (self.settings.manager_window, self.settings.manager_split) = self.manager_settings();
+        self.settings.finder_window = self.finder_settings();
         if let Some(path) = Settings::path()
             && let Err(e) = self.settings.save_to(&path)
         {
@@ -915,6 +940,11 @@ impl App {
                 }
             }
             menu::PREFERENCES => self.editor_dialog(false),
+            menu::FIND => {
+                if self.ready {
+                    self.js("doqup.openFind()");
+                }
+            }
             #[cfg(target_os = "linux")]
             menu::ABOUT => about::show(&self.window),
             menu::PRINT => {
@@ -953,10 +983,16 @@ impl App {
             Ipc::Ready { prefilled } => {
                 self.ready = true;
                 let view = self.pending_view.take().unwrap_or(View::Target(None));
+                if !self.find_text.is_empty() {
+                    self.js(&format!("doqup.setFindText({})", serde_json::to_string(&self.find_text).unwrap()));
+                }
                 self.push_content(view, !prefilled);
                 self.show_window();
             }
             Ipc::Rendered => {
+                if let Some(req) = self.pending_find.take() {
+                    self.js(&format!("doqup.findAt({req})"));
+                }
                 self.rendered = true;
                 if let Some(path) = self.pending_export.take() {
                     self.export(path);
@@ -1004,6 +1040,15 @@ impl App {
             Ipc::Edit => self.command(menu::EDIT, control_flow),
             Ipc::BrowseLocation => self.browse_location(),
             Ipc::Preferences => self.command(menu::PREFERENCES, control_flow),
+            Ipc::Find => self.command(menu::FIND, control_flow),
+            // Opening a window needs the event loop: round by the menu's way.
+            Ipc::FindRepo => {
+                if self.find_repo_root().is_some() {
+                    let id = muda::MenuId(menu::FIND_REPO.into());
+                    let _ = self.proxy.send_event(UserEvent::Menu(muda::MenuEvent { id }));
+                }
+            }
+            Ipc::FindText { text } => self.find_text = text,
             Ipc::SetEditor { command, launch } => {
                 let command = command.trim().to_string();
                 if command.is_empty() {
@@ -1300,6 +1345,11 @@ fn main() {
         track_pending: false,
         closing: false,
         manager: None,
+        finder: None,
+        finder_search: 0,
+        find_text: String::new(),
+        repo_query: String::new(),
+        pending_find: None,
     };
     if !batch {
         // In case the page never reports ready, show the window anyway.
@@ -1324,6 +1374,7 @@ fn main() {
     }
     if !batch {
         app.show_bookmarks();
+        app.update_find_repo();
         spawn_bookmark_watcher(app.proxy.clone());
     }
     if let Some(out) = cli.pdf {
@@ -1341,6 +1392,15 @@ fn main() {
             },
             Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::BOOKMARK_MANAGER => app.open_manager(target),
             Event::UserEvent(UserEvent::ManagerIpc(msg)) => app.manager_ipc(&msg),
+            // The Find in Repo window: closing it closes only it.
+            Event::WindowEvent { window_id, event, .. } if Some(window_id) == app.finder_id() => match event {
+                WindowEvent::CloseRequested => app.close_finder(),
+                WindowEvent::Resized(_) => app.finder_resized(),
+                _ => {}
+            },
+            Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::FIND_REPO => app.open_finder(target),
+            Event::UserEvent(UserEvent::FinderIpc(msg)) => app.finder_ipc(&msg),
+            Event::UserEvent(UserEvent::FinderResults(id, results)) => app.finder_results(id, results),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.close(control_flow),
             Event::WindowEvent { event: WindowEvent::Resized(_), .. } => app.remember_size(),
             // Every way out (menu Quit, macOS ⌘Q) ends here.
