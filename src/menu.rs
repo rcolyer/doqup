@@ -89,14 +89,14 @@ pub struct Click {
 fn add_menu(menu: &Submenu, entries: &[Entry], top: &str, cmd_in: &str, accel: Option<Accelerator>) -> Vec<Click> {
     let _ = menu.append(&MenuItem::with_id(top, "&Top Level", true, accel));
     let _ = menu.append(&PredefinedMenuItem::separator());
-    add_folders(menu, entries, cmd_in, 2)
+    add_folders(menu, entries, cmd_in);
+    add_clicks(entries, cmd_in, 2)
 }
 
 /// Appends a folder with no folders in it as an item, any other as a
 /// submenu that starts with an item for the folder itself.
-fn add_folders(menu: &Submenu, entries: &[Entry], cmd_in: &str, first: usize) -> Vec<Click> {
-    let mut clicks = Vec::new();
-    for (pos, (id, name, items)) in Entry::folders(entries).enumerate() {
+fn add_folders(menu: &Submenu, entries: &[Entry], cmd_in: &str) {
+    for (id, name, items) in Entry::folders(entries) {
         let cmd = format!("{cmd_in}{id}");
         let name = name.replace('&', "&&");
         if Entry::folders(items).next().is_none() {
@@ -106,11 +106,25 @@ fn add_folders(menu: &Submenu, entries: &[Entry], cmd_in: &str, first: usize) ->
         let sub = Submenu::new(&name, true);
         let _ = sub.append(&MenuItem::with_id(&cmd, &name, true, None));
         let _ = sub.append(&PredefinedMenuItem::separator());
-        let subs = add_folders(&sub, items, cmd_in, 2);
+        add_folders(&sub, items, cmd_in);
         let _ = menu.append(&sub);
-        clicks.push(Click { pos: first + pos, cmd, subs });
     }
-    clicks
+}
+
+/// The submenus `add_folders` makes of `entries`, which start at place
+/// `first` of their menu, as `Click`s. Kept apart from the menus so it can
+/// be tested where menus can only be made on the main thread (macOS).
+fn add_clicks(entries: &[Entry], cmd_in: &str, first: usize) -> Vec<Click> {
+    Entry::folders(entries)
+        .enumerate()
+        .filter(|(_, (_, _, items))| Entry::folders(items).next().is_some())
+        .map(|(pos, (id, _, items))| Click {
+            pos: first + pos,
+            cmd: format!("{cmd_in}{id}"),
+            // In a folder's submenu, the folder itself and a separator come first.
+            subs: add_clicks(items, cmd_in, 2),
+        })
+        .collect()
 }
 
 /// Appends `entries` to `menu`, each bookmark as the command `cmd` and its
@@ -457,15 +471,32 @@ mod tests {
         Entry::Folder { id, name: format!("f{id}"), items }
     }
 
-    #[test]
-    fn add_menu_lists_folders_and_their_clicks() {
+    /// f1 holds f2 (which holds f3) and f4; f5 holds only a bookmark.
+    fn entries() -> Vec<Entry> {
         let bookmark = |id| Entry::Bookmark { id, label: format!("b{id}") };
-        // f1 holds f2 (which holds f3) and f4; f5 holds only a bookmark.
-        let entries = vec![
+        vec![
             bookmark(9),
             folder(1, vec![bookmark(8), folder(2, vec![folder(3, vec![])]), folder(4, vec![])]),
             folder(5, vec![bookmark(7)]),
-        ];
+        ]
+    }
+
+    #[test]
+    fn add_clicks_are_the_folders_with_folders_in_them() {
+        let sub = |pos, cmd: &str, subs| Click { pos, cmd: cmd.into(), subs };
+        assert_eq!(
+            add_clicks(&entries(), BOOKMARK_ADD_IN, 2),
+            [sub(2, "bookmark_add_in:1", vec![sub(2, "bookmark_add_in:2", vec![])])],
+            "only folders with folders in them are submenus"
+        );
+    }
+
+    // muda makes menus only on the main thread on macOS, and tests run on
+    // others.
+    #[test]
+    #[cfg(not(target_os = "macos"))]
+    fn add_menu_lists_folders_and_their_clicks() {
+        let entries = entries();
         let menu = Submenu::new("Add", true);
         let clicks = add_menu(&menu, &entries, BOOKMARK_ADD, BOOKMARK_ADD_IN, None);
         let ids: Vec<String> = menu.items().iter().map(|i| i.id().0.clone()).collect();
