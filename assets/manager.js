@@ -87,8 +87,9 @@
     for (const b of document.querySelectorAll('#bar button')) b.disabled = !!next.error;
     $('delete-missing').disabled = !!next.error || next.missing === 0;
     $('delete-missing').title = next.missing
-      ? `Delete the ${next.missing} bookmark${next.missing === 1 ? '' : 's'} whose file is not there`
-      : 'No bookmark is missing its file';
+      ? (next.missing === 1 ? 'Delete the 1 bookmark to a missing file'
+        : `Delete the ${next.missing} bookmarks to missing files`)
+      : 'No bookmarks are to missing files';
     renderTree();
     renderDetails(next.select != null);
     if (next.select != null) {
@@ -584,7 +585,8 @@
     $('new-folder').addEventListener('click', () => send({ cmd: 'new_folder', parent: currentFolder() }));
     $('delete-missing').addEventListener('click', () => {
       const n = state.missing;
-      confirmThen(`Delete the ${n} bookmark${n === 1 ? '' : 's'} whose file is missing?`, 'Delete',
+      confirmThen(n === 1 ? 'Delete the 1 bookmark to a missing file?'
+        : `Delete the ${n} bookmarks to missing files?`, 'Delete',
         () => send({ cmd: 'delete_missing' }));
     });
     document.addEventListener('keydown', (e) => {
