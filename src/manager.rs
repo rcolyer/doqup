@@ -114,7 +114,7 @@ fn page(dark: bool, split: f64) -> String {
     HTML.replace("{{THEME}}", if dark { "dark" } else { "light" })
         .replace("{{SPLIT}}", &format!("{:.4}", split))
         .replace("{{CSS}}", CSS)
-        .replace("{{JS}}", JS)
+        .replace("{{JS}}", &format!("{}\n{JS}", crate::serve::page_wheel()))
 }
 
 /// A path typed in by hand: `~/` is the home folder; anything else must

@@ -28,6 +28,8 @@ const ASSET_PREFIX: &str = "/__doqup__/";
 const INDEX_HTML: &str = include_str!("../assets/index.html");
 const APP_JS: &[u8] = include_bytes!("../assets/app.js");
 const STYLE_CSS: &[u8] = include_bytes!("../assets/style.css");
+/// Wheel scrolling for WebKitGTK, which pages include on Linux only.
+pub const WHEEL_JS: &str = include_str!("../assets/wheel.js");
 const MATHJAX_JS: &[u8] = include_bytes!("../assets/tex-svg-full.js");
 
 /// Scripts come only from the app itself: raw HTML in a document may style
@@ -37,6 +39,12 @@ const CSP: &str = "default-src 'self' doqup: http://doqup.localhost; \
     style-src 'self' doqup: http://doqup.localhost 'unsafe-inline'; \
     img-src * data: blob: doqup:; media-src * data: blob: doqup:; font-src * data: doqup:; \
     connect-src 'self' doqup: http://doqup.localhost; object-src 'none'; frame-src 'none'";
+
+/// The wheel scrolling script for a page of its own (the Bookmark Manager,
+/// Find in Repo): on Linux only, as WebKitGTK alone needs it.
+pub fn page_wheel() -> &'static str {
+    if cfg!(target_os = "linux") { WHEEL_JS } else { "" }
+}
 
 fn platform() -> &'static str {
     if cfg!(target_os = "windows") {
@@ -122,6 +130,9 @@ fn index_html(page: &Page) -> String {
     fill(INDEX_HTML, |key| match key {
         "THEME" => Some(if page.dark { "dark" } else { "light" }.into()),
         "PLATFORM" => Some(platform().into()),
+        "WHEEL" => {
+            Some(if cfg!(target_os = "linux") { "<script src=\"/__doqup__/wheel.js\"></script>" } else { "" }.into())
+        }
         "MOD" => Some(modifier.into()),
         "TITLE" => Some(escape_html(name.as_deref().unwrap_or("doqup"))),
         "GFM" => Some(checked(page.flavor.gfm).into()),
@@ -215,6 +226,7 @@ pub fn respond(
         return match asset {
             "app.js" => ok("text/javascript; charset=utf-8", Cow::Borrowed(APP_JS)),
             "style.css" => ok("text/css; charset=utf-8", Cow::Borrowed(STYLE_CSS)),
+            "wheel.js" => ok("text/javascript; charset=utf-8", Cow::Borrowed(WHEEL_JS.as_bytes())),
             "syntax.css" => ok("text/css; charset=utf-8", Cow::Owned(syntax_css.to_vec())),
             "mathjax.js" => ok("text/javascript; charset=utf-8", Cow::Borrowed(MATHJAX_JS)),
             _ => not_found(),

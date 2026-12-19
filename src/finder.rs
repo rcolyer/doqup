@@ -66,7 +66,7 @@ fn page(dark: bool, root: &Path, query: &str) -> String {
     let state = state.to_string().replace("</", "<\\/");
     HTML.replace("{{THEME}}", if dark { "dark" } else { "light" })
         .replace("{{CSS}}", CSS)
-        .replace("{{JS}}", &JS.replace("/*{{STATE}}*/null", &state))
+        .replace("{{JS}}", &format!("{}\n{}", crate::serve::page_wheel(), JS.replace("/*{{STATE}}*/null", &state)))
 }
 
 impl App {
