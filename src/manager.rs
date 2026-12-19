@@ -482,10 +482,16 @@ impl App {
                 });
                 self.manager_js(&format!("manager.setOutline({id}, {})", json!(headings)));
             }
+            // Done with the manager once the document is on show; if it
+            // cannot be, the manager stays to say why.
             Msg::Open { id } => {
-                self.open_bookmark(id);
-                self.window.set_focus();
-                self.manager_state(None, false);
+                if self.open_bookmark(id) {
+                    self.close_manager();
+                    self.window.set_focus();
+                } else {
+                    self.manager_message("Cannot open that bookmark: the main window says why", true);
+                    self.manager_state(None, false);
+                }
             }
         }
     }

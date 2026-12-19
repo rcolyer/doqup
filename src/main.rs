@@ -827,12 +827,18 @@ impl App {
     /// Returns to a bookmark's browsing state: its checkboxes, zoom, back
     /// and forward history, document and scroll position. A tracked one is
     /// tracked again from here.
-    fn open_bookmark(&mut self, id: u64) {
-        let Some(list) = self.load_bookmarks() else { return };
-        let Some(bm) = list.get(id) else { return self.toast("That bookmark is gone", true) };
+    /// Restores the browsing state bookmark `id` holds; any problem is
+    /// shown and gives false.
+    fn open_bookmark(&mut self, id: u64) -> bool {
+        let Some(list) = self.load_bookmarks() else { return false };
+        let Some(bm) = list.get(id) else {
+            self.toast("That bookmark is gone", true);
+            return false;
+        };
         let file = std::path::absolute(&bm.current.file).unwrap_or(bm.current.file.clone());
         if !file.is_file() {
-            return self.toast(&format!("Not found: {}", file.display()), true);
+            self.toast(&format!("Not found: {}", file.display()), true);
+            return false;
         }
         let rerender = bm.flavor() != self.flavor;
         if rerender {
@@ -856,6 +862,7 @@ impl App {
         self.track_pending = false;
         // Which bookmark is in use.
         self.manager_state(None, false);
+        true
     }
 
     fn zoom(&mut self, factor: Option<f64>) {
@@ -869,7 +876,8 @@ impl App {
     fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
         let id = |prefix: &str| cmd.strip_prefix(prefix).and_then(|id| id.parse::<u64>().ok());
         if let Some(id) = id(menu::BOOKMARK_OPEN) {
-            return self.open_bookmark(id);
+            self.open_bookmark(id);
+            return;
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE) {
             return self.capture(Capture::Update { id, track: false }, control_flow);
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE_TRACK) {
