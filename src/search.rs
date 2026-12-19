@@ -69,6 +69,14 @@ impl Query {
     }
 }
 
+/// A Markdown file by its extension, for searching. Narrower than what
+/// doqup opens (which takes `.txt` too): a repository's `.txt` files, such
+/// as CMakeLists.txt, are seldom Markdown.
+pub fn is_markdown_source(path: &Path) -> bool {
+    let ext = path.extension().and_then(|e| e.to_str()).unwrap_or("").to_ascii_lowercase();
+    matches!(ext.as_str(), "md" | "markdown" | "mdown" | "mkd" | "mkdn" | "mdwn" | "mdtxt" | "mdtext" | "rmd" | "qmd")
+}
+
 /// The top of the git repository holding the folder `dir`, if any.
 pub fn repo_root(dir: &Path) -> Option<PathBuf> {
     dir.ancestors().find(|d| d.join(".git").exists()).map(Path::to_path_buf)
@@ -117,8 +125,8 @@ const BEFORE: usize = 60;
 /// Characters of a line shown at most.
 const SHOWN: usize = 240;
 
-/// The Markdown files of the repository at `root`, by extension (see
-/// `is_markdown`), sorted. git lists them, leaving out what it ignores;
+/// The Markdown files of the repository at `root`, by extension (as
+/// `is_markdown` judges), sorted. git lists them, leaving out what it ignores;
 /// without git, the folders are walked, all but `.git`.
 pub fn markdown_files(root: &Path, is_markdown: fn(&Path) -> bool) -> Vec<PathBuf> {
     let listed = Command::new("git")
@@ -308,10 +316,10 @@ mod tests {
         std::fs::write(root.join("docs/deep/a.markdown"), "no match").unwrap();
         std::fs::write(root.join("docs/b.md"), "say HELLO").unwrap();
         std::fs::write(root.join("notes.rs"), "hello").unwrap();
+        std::fs::write(root.join("CMakeLists.txt"), "hello").unwrap();
         assert_eq!(repo_root(&root.join("docs/deep")), Some(root.clone()));
         // Not a real repository, so git refuses and the folders are walked.
-        let md = |p: &Path| p.extension().is_some_and(|e| e == "md" || e == "markdown");
-        let files = markdown_files(&root, md);
+        let files = markdown_files(&root, is_markdown_source);
         assert_eq!(files.len(), 3);
         let r = search(&root, &files, &q("hello"));
         assert_eq!((r.searched, r.matches, r.truncated), (3, 3, false));

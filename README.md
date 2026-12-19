@@ -39,7 +39,8 @@ These show [`examples/code.md`](examples/code.md) and
   the git repository holding the document (with none open, the one holding the current
   folder; otherwise the item is greyed out). It lists the matching files and lines, and
   clicking one opens its file in the main window with that match centred and highlighted.
-  Files git ignores are left out. Both Find and Find in Repo remember the last search
+  Markdown files are found by extension (`.md`, `.markdown`, `.Rmd`, `.qmd`, …; not
+  `.txt`), and files git ignores are left out. Both Find and Find in Repo remember the last search
   while doqup runs.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.

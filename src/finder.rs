@@ -16,7 +16,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::search::{self, Query};
 use crate::settings::{Settings, WindowState};
-use crate::{App, UserEvent, background, is_markdown};
+use crate::{App, UserEvent, background};
 
 const HTML: &str = include_str!("../assets/finder.html");
 const CSS: &str = include_str!("../assets/finder.css");
@@ -213,7 +213,7 @@ impl App {
             return self.finder_js(&format!("finder.results({})", json!({ "id": id, "empty": true })));
         };
         std::thread::spawn(move || {
-            let files = search::markdown_files(&root, is_markdown);
+            let files = search::markdown_files(&root, search::is_markdown_source);
             let results = search::search(&root, &files, &q);
             let _ = proxy.send_event(UserEvent::FinderResults(id, json!({ "id": id, "results": results })));
         });
