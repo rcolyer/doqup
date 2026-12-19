@@ -114,7 +114,8 @@ body.dragging, body.dragging * { cursor: grabbing !important; }
 #status { min-height: 26px; padding: 4px 10px; border-top: 1px solid var(--border); color: var(--muted); font-size: 12px; }
 #status.error { color: var(--danger); }
 
-#confirm { position: fixed; inset: 0; background: #0006; display: flex; align-items: center; justify-content: center; }
+/* Above everything, the divider included. */
+#confirm { position: fixed; inset: 0; z-index: 100; background: #0006; display: flex; align-items: center; justify-content: center; }
 #confirm[hidden] { display: none; }
 #confirm .box {
   background: var(--bg); border: 1px solid var(--border); border-radius: 8px; padding: 16px 18px;
