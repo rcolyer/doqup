@@ -276,6 +276,7 @@ impl Bookmarks {
         id
     }
 
+    #[cfg(test)]
     pub fn add(&mut self, bookmark: Bookmark) -> u64 {
         self.add_to(bookmark, None)
     }

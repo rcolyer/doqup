@@ -8,6 +8,8 @@ use tao::window::Window;
 
 use crate::render::Flavor;
 
+pub mod clicks;
+
 pub const OPEN: &str = "open";
 pub const RELOAD: &str = "reload";
 pub const EDIT: &str = "edit";
@@ -26,6 +28,9 @@ pub const ZOOM_OUT: &str = "zoom_out";
 pub const ZOOM_RESET: &str = "zoom_reset";
 pub const BOOKMARK_ADD: &str = "bookmark_add";
 pub const BOOKMARK_ADD_TRACK: &str = "bookmark_add_track";
+/// Followed by a folder's id: Add, or Add and Track, into that folder.
+pub const BOOKMARK_ADD_IN: &str = "bookmark_add_in:";
+pub const BOOKMARK_ADD_TRACK_IN: &str = "bookmark_add_track_in:";
 pub const BOOKMARK_MANAGER: &str = "bookmark_manager";
 /// Followed by a bookmark's id.
 pub const BOOKMARK_OPEN: &str = "bookmark_open:";
@@ -52,7 +57,56 @@ const BOOKMARKS_FIXED: usize = 7;
 /// An entry of the bookmark menus.
 pub enum Entry {
     Bookmark { id: u64, label: String },
-    Folder { name: String, items: Vec<Entry> },
+    Folder { id: u64, name: String, items: Vec<Entry> },
+}
+
+impl Entry {
+    fn folders(entries: &[Entry]) -> impl Iterator<Item = (u64, &str, &[Entry])> {
+        entries.iter().filter_map(|e| match e {
+            Entry::Folder { id, name, items } => Some((*id, name.as_str(), items.as_slice())),
+            Entry::Bookmark { .. } => None,
+        })
+    }
+}
+
+/// A submenu that, clicked itself rather than one of its items, runs `cmd`;
+/// `subs` are its own such submenus, by their place in it. muda runs no
+/// command for a submenu, so `clicks` does this by platform.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Click {
+    pub pos: usize,
+    pub cmd: String,
+    pub subs: Vec<Click>,
+}
+
+/// The submenu of Add (`cmd` BOOKMARK_ADD) or Add and Track, given the
+/// folders: Top Level, which adds as a plain Add does, then each folder.
+/// Returns how its submenus are clicked.
+fn add_menu(menu: &Submenu, entries: &[Entry], top: &str, cmd_in: &str, accel: Option<Accelerator>) -> Vec<Click> {
+    let _ = menu.append(&MenuItem::with_id(top, "&Top Level", true, accel));
+    let _ = menu.append(&PredefinedMenuItem::separator());
+    add_folders(menu, entries, cmd_in, 2)
+}
+
+/// Appends a folder with no folders in it as an item, any other as a
+/// submenu that starts with an item for the folder itself.
+fn add_folders(menu: &Submenu, entries: &[Entry], cmd_in: &str, first: usize) -> Vec<Click> {
+    let mut clicks = Vec::new();
+    for (pos, (id, name, items)) in Entry::folders(entries).enumerate() {
+        let cmd = format!("{cmd_in}{id}");
+        let name = name.replace('&', "&&");
+        if Entry::folders(items).next().is_none() {
+            let _ = menu.append(&MenuItem::with_id(cmd, name, true, None));
+            continue;
+        }
+        let sub = Submenu::new(&name, true);
+        let _ = sub.append(&MenuItem::with_id(&cmd, &name, true, None));
+        let _ = sub.append(&PredefinedMenuItem::separator());
+        let subs = add_folders(&sub, items, cmd_in, 2);
+        let _ = menu.append(&sub);
+        clicks.push(Click { pos: first + pos, cmd, subs });
+    }
+    clicks
 }
 
 /// Appends `entries` to `menu`, each bookmark as the command `cmd` and its
@@ -64,7 +118,7 @@ fn fill(menu: &Submenu, entries: &[Entry], cmd: &str) {
             Entry::Bookmark { id, label } => {
                 let _ = menu.append(&MenuItem::with_id(format!("{cmd}{id}"), label.replace('&', "&&"), true, None));
             }
-            Entry::Folder { name, items } => {
+            Entry::Folder { name, items, .. } => {
                 let sub = Submenu::new(name.replace('&', "&&"), true);
                 if items.is_empty() {
                     let _ = sub.append(&MenuItem::new("(empty)", false, None));
@@ -218,11 +272,30 @@ impl AppMenu {
 
     /// Lists `entries` in the Bookmarks menu and in its Update and Delete
     /// menus, folders as submenus. A tracked bookmark's label starts with
-    /// `TRACKED_MARK`.
-    pub fn set_bookmarks(&self, entries: &[Entry]) {
+    /// `TRACKED_MARK`. With folders, Add and Add and Track become submenus
+    /// of the folders to add into; clicked themselves they still add at the
+    /// top level, where the platform allows (see `clicks`).
+    pub fn set_bookmarks(&self, window: &Window, entries: &[Entry]) {
         while self.bookmarks.items().len() > BOOKMARKS_FIXED {
             self.bookmarks.remove_at(BOOKMARKS_FIXED);
         }
+        self.bookmarks.remove_at(0);
+        self.bookmarks.remove_at(0);
+        let mut clicks = Vec::new();
+        if Entry::folders(entries).next().is_none() {
+            let _ = self.bookmarks.insert(&MenuItem::with_id(BOOKMARK_ADD, "&Add", true, accel("CmdOrCtrl+D")), 0);
+            let _ = self.bookmarks.insert(&MenuItem::with_id(BOOKMARK_ADD_TRACK, "Add a&nd Track", true, None), 1);
+        } else {
+            let add = Submenu::new("&Add", true);
+            let subs = add_menu(&add, entries, BOOKMARK_ADD, BOOKMARK_ADD_IN, accel("CmdOrCtrl+D"));
+            clicks.push(Click { pos: 0, cmd: BOOKMARK_ADD.into(), subs });
+            let add_track = Submenu::new("Add a&nd Track", true);
+            let subs = add_menu(&add_track, entries, BOOKMARK_ADD_TRACK, BOOKMARK_ADD_TRACK_IN, None);
+            clicks.push(Click { pos: 1, cmd: BOOKMARK_ADD_TRACK.into(), subs });
+            let _ = self.bookmarks.insert(&add, 0);
+            let _ = self.bookmarks.insert(&add_track, 1);
+        }
+        clicks::set(&self.menu, window, &clicks);
         for menu in [&self.update, &self.update_track, &self.delete] {
             while menu.remove_at(0).is_some() {}
             menu.set_enabled(!entries.is_empty());
@@ -367,3 +440,40 @@ pub fn style_menu_bar(window: &Window, dark: bool) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn style_menu_bar(_window: &Window, _dark: bool) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn folder(id: u64, items: Vec<Entry>) -> Entry {
+        Entry::Folder { id, name: format!("f{id}"), items }
+    }
+
+    #[test]
+    fn add_menu_lists_folders_and_their_clicks() {
+        let bookmark = |id| Entry::Bookmark { id, label: format!("b{id}") };
+        // f1 holds f2 (which holds f3) and f4; f5 holds only a bookmark.
+        let entries = vec![
+            bookmark(9),
+            folder(1, vec![bookmark(8), folder(2, vec![folder(3, vec![])]), folder(4, vec![])]),
+            folder(5, vec![bookmark(7)]),
+        ];
+        let menu = Submenu::new("Add", true);
+        let clicks = add_menu(&menu, &entries, BOOKMARK_ADD, BOOKMARK_ADD_IN, None);
+        let ids: Vec<String> = menu.items().iter().map(|i| i.id().0.clone()).collect();
+        // Top Level, a separator, f1 (a submenu, so its own id), f5.
+        assert_eq!(ids.len(), 4);
+        assert_eq!(ids[0], BOOKMARK_ADD);
+        assert_eq!(ids[3], "bookmark_add_in:5");
+        let f1 = menu.items()[2].as_submenu().unwrap().items();
+        let f1_ids: Vec<String> = f1.iter().map(|i| i.id().0.clone()).collect();
+        assert_eq!(f1_ids[0], "bookmark_add_in:1", "a folder's submenu starts with the folder itself");
+        assert_eq!(f1_ids[3], "bookmark_add_in:4");
+        let sub = |pos, cmd: &str, subs| Click { pos, cmd: cmd.into(), subs };
+        assert_eq!(
+            clicks,
+            [sub(2, "bookmark_add_in:1", vec![sub(2, "bookmark_add_in:2", vec![])])],
+            "only folders with folders in them are submenus"
+        );
+    }
+}

@@ -195,6 +195,9 @@ enum Ipc {
 enum Capture {
     Add {
         track: bool,
+        /// The folder to add into, else the top level.
+        #[serde(default)]
+        folder: Option<u64>,
     },
     Update {
         id: u64,
@@ -652,7 +655,7 @@ impl App {
                 .map(|item| match item {
                     bookmarks::Item::Bookmark(b) => to_entry(b),
                     bookmarks::Item::Folder(f) => {
-                        menu::Entry::Folder { name: f.folder.clone(), items: entries(&f.items, to_entry) }
+                        menu::Entry::Folder { id: f.id, name: f.folder.clone(), items: entries(&f.items, to_entry) }
                     }
                 })
                 .collect()
@@ -667,14 +670,14 @@ impl App {
         // Folder names fit as bookmark names do.
         fn fit_folders(items: &mut [menu::Entry], fit: &dyn Fn(&str) -> String) {
             for item in items {
-                if let menu::Entry::Folder { name, items } = item {
+                if let menu::Entry::Folder { name, items, .. } = item {
                     *name = fit(name);
                     fit_folders(items, fit);
                 }
             }
         }
         fit_folders(&mut items, &|name| bookmarks::fit_end(name, max, width));
-        self.menu.set_bookmarks(&items);
+        self.menu.set_bookmarks(&self.window, &items);
     }
 
     /// The browsing state now, as a bookmark.
@@ -715,22 +718,29 @@ impl App {
     /// Acts on a capture once the current step has its exact position.
     fn captured(&mut self, req: Capture, control_flow: &mut ControlFlow) {
         match req {
-            Capture::Add { track } => self.save_bookmark(None, track),
-            Capture::Update { id, track } => self.save_bookmark(Some(id), track),
+            Capture::Add { track, folder } => self.save_bookmark(None, track, folder),
+            Capture::Update { id, track } => self.save_bookmark(Some(id), track, None),
             Capture::Close => self.close_now(control_flow),
         }
     }
 
     /// Adds a bookmark of the browsing state now, or with `id` puts it in
-    /// that one's place. `track`: keep it up to date from now on.
-    fn save_bookmark(&mut self, id: Option<u64>, track: bool) {
+    /// that one's place. `track`: keep it up to date from now on. `folder`:
+    /// where a new one goes, else the top level.
+    fn save_bookmark(&mut self, id: Option<u64>, track: bool, folder: Option<u64>) {
         let (Some(mut bookmark), Some(path)) = (self.bookmark_now(), Bookmarks::path()) else { return };
         let Some(mut list) = self.load_bookmarks() else { return };
         bookmark.track = track;
         let name = bookmarks::label(&bookmark.current.file, &bookmarks::homes());
-        let name = format!("{}{}", name.fixed, name.path);
+        let mut name = format!("{}{}", name.fixed, name.path);
+        if let Some((_, path)) = folder.and_then(|f| list.folders().into_iter().find(|(id, _)| *id == f)) {
+            name = format!("{name} in {}", path.join(" / "));
+        }
         let id = match id {
-            None => list.add(bookmark),
+            None if folder.is_some_and(|f| !list.folders().iter().any(|(id, _)| *id == f)) => {
+                return self.toast("That folder is gone", true);
+            }
+            None => list.add_to(bookmark, folder),
             Some(id) if list.update(id, bookmark) => id,
             Some(_) => return self.toast("That bookmark is gone", true),
         };
@@ -863,12 +873,16 @@ impl App {
             return self.capture(Capture::Update { id, track: false }, control_flow);
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE_TRACK) {
             return self.capture(Capture::Update { id, track: true }, control_flow);
+        } else if let Some(id) = id(menu::BOOKMARK_ADD_IN) {
+            return self.capture(Capture::Add { track: false, folder: Some(id) }, control_flow);
+        } else if let Some(id) = id(menu::BOOKMARK_ADD_TRACK_IN) {
+            return self.capture(Capture::Add { track: true, folder: Some(id) }, control_flow);
         } else if let Some(id) = id(menu::BOOKMARK_DELETE) {
             return self.delete_bookmark(id);
         }
         match cmd {
-            menu::BOOKMARK_ADD => self.capture(Capture::Add { track: false }, control_flow),
-            menu::BOOKMARK_ADD_TRACK => self.capture(Capture::Add { track: true }, control_flow),
+            menu::BOOKMARK_ADD => self.capture(Capture::Add { track: false, folder: None }, control_flow),
+            menu::BOOKMARK_ADD_TRACK => self.capture(Capture::Add { track: true, folder: None }, control_flow),
             menu::OPEN => self.open_dialog(),
             menu::RELOAD => self.push(View::Keep),
             menu::EDIT => {
@@ -1154,9 +1168,11 @@ fn main() {
     }
     {
         let proxy = Mutex::new(proxy.clone());
-        muda::MenuEvent::set_event_handler(Some(Arc::new(move |e: muda::MenuEvent| {
+        let handler: Arc<dyn Fn(muda::MenuEvent) + Send + Sync> = Arc::new(move |e: muda::MenuEvent| {
             let _ = proxy.lock().unwrap().send_event(UserEvent::Menu(e));
-        })));
+        });
+        menu::clicks::set_handler(handler.clone());
+        muda::MenuEvent::set_event_handler(Some(handler));
     }
 
     let start_url = match &cli.file {

@@ -42,7 +42,9 @@ These show [`examples/code.md`](examples/code.md) and
   **Update and Track** do the same and also keep the bookmark up to date: each move to
   another document rewrites it, and closing doqup saves the reading position. A tracked
   bookmark, marked `*` in the menu, is tracked again whenever you open it, until a plain
-  Update makes it an ordinary bookmark. Folders of bookmarks show as submenus.
+  Update makes it an ordinary bookmark. Folders of bookmarks show as submenus. Once
+  there are folders, Add and Add and Track open a list of them to add into; clicking
+  Add or Add and Track itself, or Top Level in that list, still adds at the top.
 - The **Bookmark Manager** (Bookmarks → Bookmark Manager…) arranges bookmarks: drag them
   to reorder them or to move them into and out of folders, make and rename folders, add a
   bookmark by its path, turn tracking on or off with the box beside each one, and delete
