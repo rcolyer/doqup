@@ -306,6 +306,9 @@ struct App {
     /// while doqup runs.
     find_text: String,
     repo_query: String,
+    dirs_query: String,
+    /// Where Find in Directories searches with no document open.
+    start_dir: PathBuf,
     /// A match to show once the page has the document (Find in Repo).
     pending_find: Option<serde_json::Value>,
 }
@@ -1418,6 +1421,8 @@ fn main() {
         finder_search: 0,
         find_text: String::new(),
         repo_query: String::new(),
+        dirs_query: String::new(),
+        start_dir: finder::start_dir(),
         pending_find: None,
     };
     if !batch {
@@ -1467,7 +1472,12 @@ fn main() {
                 WindowEvent::Resized(_) => app.finder_resized(),
                 _ => {}
             },
-            Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::FIND_REPO => app.open_finder(target),
+            Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::FIND_REPO => {
+                app.open_finder(target, finder::Mode::Repo)
+            }
+            Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::FIND_DIRS => {
+                app.open_finder(target, finder::Mode::Dirs)
+            }
             Event::UserEvent(UserEvent::FinderIpc(msg)) => app.finder_ipc(&msg),
             Event::UserEvent(UserEvent::FinderResults(id, results)) => app.finder_results(id, results),
             Event::WindowEvent { event: WindowEvent::CloseRequested, .. } => app.close(control_flow),

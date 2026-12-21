@@ -40,7 +40,12 @@ These show [`examples/code.md`](examples/code.md) and
   folder; otherwise the item is greyed out). It lists the matching files and lines, and
   clicking one opens its file in the main window with that match centred and highlighted.
   Markdown files are found by extension (`.md`, `.markdown`, `.Rmd`, `.qmd`, …; not
-  `.txt`), and files git ignores are left out. Both Find and Find in Repo remember the last search
+  `.txt`), and files git ignores are left out.
+- **Find in Directories** (Edit → Find in Directories) does the same for the document's
+  folder and all its subfolders, hidden ones aside. With no document open it searches the
+  folder doqup was started in, or the home folder if that was doqup's own program folder.
+  In either window the folder searched can be changed: type it, or choose it with
+  Browse…. Find, Find in Repo and Find in Directories each remember their last search
   while doqup runs.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.
@@ -177,7 +182,7 @@ The icons in `assets/icons` are made from `assets/doqup-logo.svg` by
 | Finding and running editors | `src/editor.rs` |
 | Back and forward history | `src/history.rs` |
 | Bookmarks, and the Bookmark Manager window | `src/bookmarks.rs`, `src/manager.rs`, `assets/manager.*` |
-| Find in Repo: the search, and its window | `src/search.rs`, `src/finder.rs`, `assets/finder.*` |
+| Find in Repo and Find in Directories: the search, and its window | `src/search.rs`, `src/finder.rs`, `assets/finder.*` |
 | Browse File Location per platform | `src/reveal.rs` |
 | `doqup://` protocol: page, assets, document folder | `src/serve.rs` |
 | PDF export per platform | `src/pdf.rs` |

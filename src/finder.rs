@@ -1,8 +1,10 @@
-//! Find in Repo: a window of its own that searches the Markdown files of
-//! the git repository holding the document (or, with none open, the current
-//! folder) and lists the matching lines. Choosing one opens its file in the
-//! main window, at that match. The search itself is in `search.rs`; its
-//! page is `assets/finder.*`.
+//! Find in Repo and Find in Directories: a window of its own that searches
+//! Markdown files and lists the matching lines. Find in Repo searches the
+//! git repository holding the document (or, with none open, the current
+//! folder); Find in Directories, the document's folder and all below it (or,
+//! with none open, the folder doqup started in). The folder can be changed
+//! in the window. Choosing a line opens its file in the main window, at that
+//! match. The search itself is in `search.rs`; the page is `assets/finder.*`.
 
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
@@ -25,11 +27,30 @@ const JS: &str = include_str!("../assets/finder.js");
 const MIN_WIDTH: f64 = 420.0;
 const MIN_HEIGHT: f64 = 300.0;
 
+/// What the window searches.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Mode {
+    /// The git repository at `root`, leaving out what git ignores.
+    Repo,
+    /// The folder `root` and all below it.
+    Dirs,
+}
+
+impl Mode {
+    fn name(self) -> &'static str {
+        match self {
+            Mode::Repo => "Find in Repo",
+            Mode::Dirs => "Find in Directories",
+        }
+    }
+}
+
 pub struct Finder {
     // Dropped before the window that holds it.
     webview: WebView,
     window: Window,
-    /// The repository searched.
+    mode: Mode,
+    /// The repository, or the top folder, searched.
     root: PathBuf,
     /// Its size when last neither maximized nor minimized, in logical pixels.
     size: LogicalSize<f64>,
@@ -48,6 +69,14 @@ enum Msg {
         query: String,
         occurrence: usize,
     },
+    /// Search from the folder typed in.
+    SetRoot {
+        path: String,
+    },
+    /// Choose the folder to search from, starting at `path`.
+    Browse {
+        path: String,
+    },
 }
 
 /// The window's size in the settings file now, else `fallback`'s.
@@ -55,13 +84,63 @@ fn saved_size(fallback: &Settings) -> Option<WindowState> {
     Settings::path().map(|p| Settings::load_from(&p)).and_then(|s| s.finder_window).or(fallback.finder_window)
 }
 
-/// A name for the repository at `root`: its folder's.
+/// A name for the folder `root`: its own.
 fn repo_name(root: &Path) -> String {
     root.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_else(|| root.display().to_string())
 }
 
-fn page(dark: bool, root: &Path, query: &str) -> String {
-    let state = json!({ "root": root.display().to_string(), "name": repo_name(root), "query": query });
+fn title(mode: Mode, root: &Path) -> String {
+    format!("{}: {} — doqup", mode.name(), repo_name(root))
+}
+
+/// What the page is told of where it searches; with `query`, what to
+/// search for there.
+fn state(mode: Mode, root: &Path, query: Option<&str>) -> serde_json::Value {
+    let mut state = json!({
+        "mode": if mode == Mode::Repo { "repo" } else { "dirs" },
+        "root": root.display().to_string(),
+        "name": repo_name(root),
+    });
+    if let Some(q) = query {
+        state["query"] = json!(q);
+    }
+    state
+}
+
+/// A folder typed in: `~` is the home folder; otherwise a full path.
+fn typed_dir(text: &str) -> Result<PathBuf, String> {
+    let text = text.trim().trim_matches(|c| c == '"' || c == '\'');
+    if text.is_empty() {
+        return Err("Type the folder to search, or choose one with Browse".into());
+    }
+    let path = match text.strip_prefix("~/").or_else(|| text.strip_prefix("~\\")).or((text == "~").then_some("")) {
+        Some(rest) => dirs::home_dir().ok_or("There is no home folder to start ~ from")?.join(rest),
+        None => PathBuf::from(text),
+    };
+    if !path.is_absolute() {
+        return Err(format!("“{text}” is not a full path: start it from the top of the disk, or with ~/"));
+    }
+    if !path.is_dir() {
+        return Err(format!("There is no folder at {}", path.display()));
+    }
+    Ok(path)
+}
+
+/// The folder doqup started in: where to search with no document open. Not
+/// when that is the folder of doqup's own program (started from a file
+/// manager or a desktop launcher, say): then the home folder.
+pub(crate) fn start_dir() -> PathBuf {
+    let cwd = std::env::current_dir().ok();
+    let exe = std::env::current_exe().ok().and_then(|e| e.parent().map(Path::to_path_buf));
+    let same =
+        |a: &Path, b: &Path| a.canonicalize().unwrap_or(a.to_path_buf()) == b.canonicalize().unwrap_or(b.to_path_buf());
+    match cwd {
+        Some(c) if !exe.as_deref().is_some_and(|e| same(e, &c)) => c,
+        cwd => dirs::home_dir().or(cwd).unwrap_or_else(|| PathBuf::from("/")),
+    }
+}
+
+fn page(dark: bool, state: serde_json::Value) -> String {
     // Safe inside <script>: no "</" to end it early.
     let state = state.to_string().replace("</", "<\\/");
     HTML.replace("{{THEME}}", if dark { "dark" } else { "light" })
@@ -88,20 +167,42 @@ impl App {
         self.finder.as_ref().map(|f| f.window.id())
     }
 
-    /// Shows the Find in Repo window, opening it if need be, for the
-    /// repository of the document now on show.
-    pub(crate) fn open_finder(&mut self, target: &EventLoopWindowTarget<UserEvent>) {
-        let Some(root) = self.find_repo_root() else {
-            return self.toast("This document is not in a git repository", false);
+    /// The folder Find in Directories starts from: the document's, or with
+    /// none open the one doqup started in.
+    fn find_dirs_root(&self) -> PathBuf {
+        match self.doc.as_ref().and_then(|d| d.parent()) {
+            Some(dir) => dir.to_path_buf(),
+            None => self.start_dir.clone(),
+        }
+    }
+
+    /// The last search in `mode`, kept while doqup runs.
+    fn finder_query(&self, mode: Mode) -> &str {
+        match mode {
+            Mode::Repo => &self.repo_query,
+            Mode::Dirs => &self.dirs_query,
+        }
+    }
+
+    /// Shows the Find in Repo or Find in Directories window, opening it if
+    /// need be, for where the document now on show is.
+    pub(crate) fn open_finder(&mut self, target: &EventLoopWindowTarget<UserEvent>, mode: Mode) {
+        let root = match mode {
+            Mode::Repo => match self.find_repo_root() {
+                Some(root) => root,
+                None => return self.toast("This document is not in a git repository", false),
+            },
+            Mode::Dirs => self.find_dirs_root(),
         };
+        let query = self.finder_query(mode).to_string();
         if let Some(f) = &mut self.finder {
             f.window.set_minimized(false);
             f.window.set_focus();
-            if f.root != root {
-                f.root = root.clone();
-                f.window.set_title(&format!("Find in {} — doqup", repo_name(&root)));
-                let state = json!({ "root": root.display().to_string(), "name": repo_name(&root) });
-                self.finder_js(&format!("finder.setRoot({state})"));
+            if f.root != root || f.mode != mode {
+                // The other mode brings its own last search.
+                let query = (f.mode != mode).then_some(query);
+                f.mode = mode;
+                self.set_finder_root(root, query.as_deref());
             } else {
                 self.finder_js("finder.focusQuery()");
             }
@@ -114,7 +215,7 @@ impl App {
         // Not tied to the main window, which comes in front of it when a
         // match is opened; the list stays for the next one.
         let builder = WindowBuilder::new()
-            .with_title(format!("Find in {} — doqup", repo_name(&root)))
+            .with_title(title(mode, &root))
             .with_inner_size(size)
             .with_min_inner_size(LogicalSize::new(MIN_WIDTH, MIN_HEIGHT))
             .with_maximized(saved.is_some_and(|w| w.maximized))
@@ -122,12 +223,12 @@ impl App {
             .with_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
         let window = match builder.build(target) {
             Ok(w) => w,
-            Err(e) => return self.toast(&format!("Cannot open Find in Repo: {e}"), true),
+            Err(e) => return self.toast(&format!("Cannot open {}: {e}", mode.name()), true),
         };
         window.set_background_color(Some(background(dark)));
         let proxy = self.proxy.clone();
         let builder = WebViewBuilder::new()
-            .with_html(page(dark, &root, &self.repo_query))
+            .with_html(page(dark, state(mode, &root, Some(self.finder_query(mode)))))
             .with_ipc_handler(move |req| {
                 let _ = proxy.send_event(UserEvent::FinderIpc(req.into_body()));
             })
@@ -144,8 +245,8 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let webview = builder.build(&window);
         match webview {
-            Ok(webview) => self.finder = Some(Finder { webview, window, root, size }),
-            Err(e) => self.toast(&format!("Cannot open Find in Repo: {e}"), true),
+            Ok(webview) => self.finder = Some(Finder { webview, window, mode, root, size }),
+            Err(e) => self.toast(&format!("Cannot open {}: {e}", mode.name()), true),
         }
     }
 
@@ -178,7 +279,7 @@ impl App {
         if let Some(f) = &self.finder
             && let Err(e) = f.webview.evaluate_script(script)
         {
-            eprintln!("doqup: find in repo script error: {e}");
+            eprintln!("doqup: find window script error: {e}");
         }
     }
 
@@ -194,26 +295,80 @@ impl App {
     pub(crate) fn finder_ipc(&mut self, msg: &str) {
         let msg: Msg = match serde_json::from_str(msg) {
             Ok(m) => m,
-            Err(e) => return eprintln!("doqup: bad message from Find in Repo: {e}: {msg}"),
+            Err(e) => return eprintln!("doqup: bad message from the find window: {e}: {msg}"),
         };
         match msg {
             Msg::Search { query } => self.repo_search(query),
             Msg::Open { path, query, occurrence } => self.open_match(&path, &query, occurrence),
+            Msg::SetRoot { path } => match typed_dir(&path) {
+                Ok(dir) => self.choose_finder_root(dir),
+                Err(e) => self.finder_refused(&e),
+            },
+            Msg::Browse { path } => {
+                let Some(f) = &self.finder else { return };
+                let start = typed_dir(&path).unwrap_or_else(|_| f.root.clone());
+                let what = if f.mode == Mode::Repo {
+                    "Choose a folder in a git repository"
+                } else {
+                    "Choose a folder to search"
+                };
+                if let Some(dir) = crate::dialogs::pick_folder(&f.window, what, Some(&start)) {
+                    self.choose_finder_root(dir);
+                }
+            }
         }
+    }
+
+    /// Searches from `dir` from now on: in Find in Repo, from the top of the
+    /// repository holding it.
+    fn choose_finder_root(&mut self, dir: PathBuf) {
+        let Some(f) = &self.finder else { return };
+        let root = match f.mode {
+            Mode::Repo => match search::repo_root(&dir) {
+                Some(root) => root,
+                None => return self.finder_refused(&format!("{} is not in a git repository", dir.display())),
+            },
+            Mode::Dirs => dir,
+        };
+        self.set_finder_root(root, None);
+    }
+
+    /// Says why a folder cannot be searched, and shows the one that is again.
+    fn finder_refused(&self, why: &str) {
+        let Some(f) = &self.finder else { return };
+        self.finder_js(&format!("finder.setRoot({}, false)", state(f.mode, &f.root, None)));
+        self.finder_js(&format!("finder.message({}, true)", json!(why)));
+    }
+
+    /// Searches from `root` in the window's mode, and again for what is
+    /// asked (or with `query`, for that).
+    fn set_finder_root(&mut self, root: PathBuf, query: Option<&str>) {
+        let Some(f) = &mut self.finder else { return };
+        f.root = root;
+        f.window.set_title(&title(f.mode, &f.root));
+        let state = state(f.mode, &f.root, query);
+        self.finder_js(&format!("finder.setRoot({state}, true)"));
     }
 
     /// Searches the repository in the background; the results come back as
     /// `UserEvent::FinderResults`, and only the latest search's are shown.
     fn repo_search(&mut self, query: String) {
         let Some(f) = &self.finder else { return };
-        self.repo_query = query.clone();
+        let mode = f.mode;
+        match mode {
+            Mode::Repo => self.repo_query = query.clone(),
+            Mode::Dirs => self.dirs_query = query.clone(),
+        }
         self.finder_search += 1;
         let (id, root, proxy) = (self.finder_search, f.root.clone(), self.proxy.clone());
         let Some(q) = Query::new(&query) else {
             return self.finder_js(&format!("finder.results({})", json!({ "id": id, "empty": true })));
         };
         std::thread::spawn(move || {
-            let files = search::markdown_files(&root, search::is_markdown_source);
+            let files = match mode {
+                Mode::Repo => search::markdown_files(&root, search::is_markdown_source),
+                Mode::Dirs => search::markdown_files_below(&root, search::is_markdown_source),
+            };
             let results = search::search(&root, &files, &q);
             let _ = proxy.send_event(UserEvent::FinderResults(id, json!({ "id": id, "results": results })));
         });

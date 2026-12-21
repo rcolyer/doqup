@@ -2,14 +2,19 @@
 <html lang="en" data-theme="{{THEME}}">
 <head>
 <meta charset="utf-8">
-<title>Find in Repo</title>
+<title>Find</title>
 <style>{{CSS}}</style>
 </head>
 <body>
 <form id="bar" role="search">
-  <input id="query" type="text" spellcheck="false" autocomplete="off"
-    placeholder="Text to find in the repository's Markdown files" aria-label="Text to find">
+  <input id="query" type="text" spellcheck="false" autocomplete="off" aria-label="Text to find">
   <button id="go" type="submit" class="primary">Search</button>
+</form>
+<form id="base-bar">
+  <label id="base-label" for="base">Folder</label>
+  <input id="base" type="text" spellcheck="false" autocomplete="off"
+    title="Where to search: type a folder and press Enter, or choose one with Browse">
+  <button id="browse" type="button">Browse…</button>
 </form>
 <p id="where"></p>
 <div id="results" role="listbox" aria-label="Matching lines" tabindex="0"></div>

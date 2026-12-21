@@ -16,6 +16,7 @@ pub const EDIT: &str = "edit";
 pub const PREFERENCES: &str = "preferences";
 pub const FIND: &str = "find";
 pub const FIND_REPO: &str = "find_repo";
+pub const FIND_DIRS: &str = "find_dirs";
 #[cfg(target_os = "linux")]
 pub const ABOUT: &str = "about";
 pub const PRINT: &str = "print";
@@ -245,6 +246,7 @@ impl AppMenu {
                 &sep(),
                 &MenuItem::with_id(FIND, "&Find…", true, accel("CmdOrCtrl+F")),
                 &find_repo,
+                &MenuItem::with_id(FIND_DIRS, "Find in &Directories…", true, None),
                 &sep(),
                 &MenuItem::with_id(PREFERENCES, "Pr&eferences…", true, accel("CmdOrCtrl+Comma")),
             ],

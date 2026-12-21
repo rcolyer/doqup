@@ -145,7 +145,7 @@ pub fn markdown_files(root: &Path, is_markdown: fn(&Path) -> bool) -> Vec<PathBu
             .collect(),
         None => {
             let mut out = Vec::new();
-            walk(root, is_markdown, &mut out);
+            walk(root, is_markdown, false, &mut out);
             out
         }
     };
@@ -154,14 +154,29 @@ pub fn markdown_files(root: &Path, is_markdown: fn(&Path) -> bool) -> Vec<PathBu
     files
 }
 
-fn walk(dir: &Path, is_markdown: fn(&Path) -> bool, out: &mut Vec<PathBuf>) {
+/// The Markdown files in the folder `dir` and all its subfolders (Find in
+/// Directories), sorted. Hidden folders (`.git`, `.cache`, …) are passed
+/// over, as are links to folders, which could lead round in a circle.
+pub fn markdown_files_below(dir: &Path, is_markdown: fn(&Path) -> bool) -> Vec<PathBuf> {
+    let mut files = Vec::new();
+    walk(dir, is_markdown, true, &mut files);
+    files.sort();
+    files
+}
+
+/// Collects the Markdown files below `dir`, leaving out `.git`, and with
+/// `skip_hidden` every folder whose name starts with a dot.
+fn walk(dir: &Path, is_markdown: fn(&Path) -> bool, skip_hidden: bool, out: &mut Vec<PathBuf>) {
     let Ok(entries) = std::fs::read_dir(dir) else { return };
     for entry in entries.flatten() {
         let path = entry.path();
+        // Not followed through links: a link to a folder is neither.
         let Ok(kind) = entry.file_type() else { continue };
         if kind.is_dir() {
-            if entry.file_name() != ".git" {
-                walk(&path, is_markdown, out);
+            let name = entry.file_name();
+            let hidden = name.to_string_lossy().starts_with('.');
+            if name != ".git" && !(skip_hidden && hidden) {
+                walk(&path, is_markdown, skip_hidden, out);
             }
         } else if kind.is_file() && is_markdown(&path) {
             out.push(path);
@@ -321,6 +336,15 @@ mod tests {
         // Not a real repository, so git refuses and the folders are walked.
         let files = markdown_files(&root, is_markdown_source);
         assert_eq!(files.len(), 3);
+        // Below a folder: hidden folders are passed over.
+        std::fs::create_dir_all(root.join("docs/.cache")).unwrap();
+        std::fs::write(root.join("docs/.cache/c.md"), "hello").unwrap();
+        let below = markdown_files_below(&root.join("docs"), is_markdown_source);
+        assert_eq!(below, [root.join("docs/b.md"), root.join("docs/deep/a.markdown")]);
+        let r = search(&root.join("docs"), &below, &q("hello"));
+        assert_eq!((r.searched, r.matches), (2, 1));
+        assert_eq!(r.files[0].rel, "b.md");
+        std::fs::remove_dir_all(root.join("docs/.cache")).unwrap();
         let r = search(&root, &files, &q("hello"));
         assert_eq!((r.searched, r.matches, r.truncated), (3, 3, false));
         let names: Vec<&str> = r.files.iter().map(|f| f.rel.as_str()).collect();

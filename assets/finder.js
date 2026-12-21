@@ -1,5 +1,6 @@
-// The Find in Repo window's page. Rust (finder.rs) runs each search and
-// hands back the matching lines; choosing one asks Rust to open it.
+// The page of the Find in Repo and Find in Directories window. Rust
+// (finder.rs) runs each search and hands back the matching lines; choosing
+// one asks Rust to open it.
 (function () {
   'use strict';
 
@@ -7,22 +8,47 @@
   const $ = (id) => document.getElementById(id);
   const el = (tag, props) => Object.assign(document.createElement(tag), props || {});
 
-  // From Rust: the repository and the last query.
-  const init = /*{{STATE}}*/null || { root: '', name: '', query: '' };
+  // From Rust: the mode, the folder searched, and the last query.
+  const init = /*{{STATE}}*/null || { mode: 'dirs', root: '', name: '', query: '' };
   // The query the listed results are for, which Open looks for again.
   let shownQuery = '';
+  // The folder searched, as Rust last said.
+  let root = '';
 
   function message(text, error) {
     $('status').textContent = text;
     $('status').classList.toggle('error', !!error);
   }
 
-  function setRoot(state) {
-    const where = $('where');
-    where.replaceChildren('Markdown files in ', el('b', { textContent: state.name }), ` (${state.root})`);
-    document.title = `Find in ${state.name}`;
+  // Where to search: `state` gives the mode, the folder and its name, and
+  // maybe the query to put in the box. With `run`, searches there for what
+  // is in the box; without, only shows the folder again (one was refused).
+  function setRoot(state, run) {
+    root = state.root;
+    $('base').value = state.root;
+    if (!run) return;
+    const repo = state.mode === 'repo';
+    $('base-label').textContent = repo ? 'Repository' : 'Folder';
+    $('where').replaceChildren(...(repo
+      ? ['Searches the Markdown files of the git repository ', el('b', { textContent: state.name }),
+        ', leaving out files git ignores.']
+      : ['Searches the Markdown files in ', el('b', { textContent: state.name }),
+        ' and all its subfolders, hidden folders aside.']));
+    $('query').placeholder = repo
+      ? "Text to find in the repository's Markdown files"
+      : 'Text to find in the Markdown files in this folder and its subfolders';
+    document.title = `${repo ? 'Find in Repo' : 'Find in Directories'}: ${state.name}`;
+    if (state.query !== undefined) $('query').value = state.query;
+    // Results from elsewhere would mislead.
+    $('results').replaceChildren();
+    message('');
     focusQuery();
     if ($('query').value.trim()) search();
+  }
+
+  function chooseRoot() {
+    const typed = $('base').value.trim();
+    if (typed && typed !== root) send({ cmd: 'set_root', path: typed });
   }
 
   function focusQuery() {
@@ -105,6 +131,12 @@
   document.addEventListener('DOMContentLoaded', () => {
     $('query').value = init.query || '';
     $('bar').addEventListener('submit', (e) => { e.preventDefault(); search(); });
+    $('base-bar').addEventListener('submit', (e) => { e.preventDefault(); chooseRoot(); });
+    $('base').addEventListener('change', chooseRoot);
+    $('base').addEventListener('keydown', (e) => {
+      if (e.key === 'Escape') { $('base').value = root; focusQuery(); }
+    });
+    $('browse').addEventListener('click', () => send({ cmd: 'browse', path: $('base').value }));
     $('results').addEventListener('click', (e) => {
       const row = e.target.closest('.hit');
       if (row) open(row);
@@ -139,7 +171,7 @@
     document.addEventListener('selectstart', (e) => {
       if (!(e.target.closest && e.target.closest('input'))) e.preventDefault();
     });
-    setRoot(init);
+    setRoot(init, true);
   });
 
   window.finder = { results, message, setRoot, focusQuery, setTheme };

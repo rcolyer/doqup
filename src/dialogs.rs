@@ -44,6 +44,28 @@ pub fn open_markdown(window: &Window, dir: Option<&Path>) -> Option<PathBuf> {
     file
 }
 
+/// Asks for a folder, starting in `dir`.
+#[cfg(target_os = "linux")]
+pub fn pick_folder(window: &Window, title: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    use gtk::prelude::*;
+    use tao::platform::unix::WindowExtUnix;
+
+    let dialog = gtk::FileChooserNative::new(
+        Some(title),
+        Some(window.gtk_window()),
+        gtk::FileChooserAction::SelectFolder,
+        Some("_Select"),
+        Some("_Cancel"),
+    );
+    if let Some(dir) = dir {
+        let _ = dialog.set_current_folder(dir);
+    }
+    let response = dialog.run();
+    let folder = (response == gtk::ResponseType::Accept).then(|| dialog.filename()).flatten();
+    dialog.destroy();
+    folder
+}
+
 #[cfg(target_os = "linux")]
 pub fn save_pdf(window: &Window, dir: Option<&Path>, name: &str) -> Option<PathBuf> {
     use gtk::prelude::*;
@@ -83,6 +105,15 @@ pub fn open_markdown(window: &Window, dir: Option<&Path>) -> Option<PathBuf> {
         dialog = dialog.set_directory(dir);
     }
     dialog.pick_file()
+}
+
+#[cfg(not(target_os = "linux"))]
+pub fn pick_folder(window: &Window, title: &str, dir: Option<&Path>) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title(title).set_parent(window);
+    if let Some(dir) = dir {
+        dialog = dialog.set_directory(dir);
+    }
+    dialog.pick_folder()
 }
 
 #[cfg(not(target_os = "linux"))]
