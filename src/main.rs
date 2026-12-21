@@ -580,6 +580,8 @@ impl App {
             width: self.restored_size.width,
             height: self.restored_size.height,
             maximized: self.window.is_maximized(),
+            x: None,
+            y: None,
         }
         .sane();
         (self.settings.manager_window, self.settings.manager_split) = self.manager_settings();
@@ -1469,7 +1471,7 @@ fn main() {
             // The Find in Repo window: closing it closes only it.
             Event::WindowEvent { window_id, event, .. } if Some(window_id) == app.finder_id() => match event {
                 WindowEvent::CloseRequested => app.close_finder(),
-                WindowEvent::Resized(_) => app.finder_resized(),
+                WindowEvent::Resized(_) | WindowEvent::Moved(_) => app.finder_resized(),
                 _ => {}
             },
             Event::UserEvent(UserEvent::Menu(e)) if e.id.0 == menu::FIND_REPO => {

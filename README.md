@@ -85,8 +85,8 @@ These show [`examples/code.md`](examples/code.md) and
 
 The three toggles are in the toolbar and in the **View** menu.
 
-doqup remembers the size of its window and of the Bookmark Manager's (and whether each was
-maximized), where the manager's divider is, the GitHub Flavored, Pandoc and Extra toggles,
+doqup remembers the size of its window, the Bookmark Manager's and the find window's (and
+whether each was maximized), where the find window was, where the manager's divider is, the GitHub Flavored, Pandoc and Extra toggles,
 Dark Mode once you have set it, and your editor, in `settings.json` in `~/.config/doqup` on
 Linux, `~/Library/Application Support/doqup` on macOS, or
 `%APPDATA%\doqup` on Windows. Delete the file to go back to the defaults.

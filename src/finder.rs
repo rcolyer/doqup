@@ -11,7 +11,7 @@ use std::sync::atomic::Ordering;
 
 use serde::Deserialize;
 use serde_json::json;
-use tao::dpi::LogicalSize;
+use tao::dpi::{LogicalSize, PhysicalPosition};
 use tao::event_loop::EventLoopWindowTarget;
 use tao::window::{Theme, Window, WindowBuilder, WindowId};
 use wry::{WebView, WebViewBuilder};
@@ -55,6 +55,8 @@ pub struct Finder {
     root: PathBuf,
     /// Its size when last neither maximized nor minimized, in logical pixels.
     size: LogicalSize<f64>,
+    /// Where it was then (the top left of its frame), if the system says.
+    pos: Option<PhysicalPosition<i32>>,
 }
 
 /// Messages from the page.
@@ -146,6 +148,17 @@ pub(crate) fn start_dir() -> PathBuf {
     }
 }
 
+/// Whether a window whose frame starts at `p` would have its title bar on a
+/// screen: one may have been unplugged since.
+fn on_screen(target: &EventLoopWindowTarget<UserEvent>, p: PhysicalPosition<i32>) -> bool {
+    // A point a little in from the corner, inside the title bar.
+    let (x, y) = (p.x + 40, p.y + 15);
+    target.available_monitors().any(|m| {
+        let (at, size) = (m.position(), m.size());
+        (at.x..at.x + size.width as i32).contains(&x) && (at.y..at.y + size.height as i32).contains(&y)
+    })
+}
+
 fn page(dark: bool, state: serde_json::Value) -> String {
     // Safe inside <script>: no "</" to end it early.
     let state = state.to_string().replace("</", "<\\/");
@@ -227,6 +240,13 @@ impl App {
             .with_maximized(saved.is_some_and(|w| w.maximized))
             .with_window_icon(crate::icon::window_icon())
             .with_theme(Some(if dark { Theme::Dark } else { Theme::Light }));
+        // Where it was last, unless no screen shows that now; else where
+        // the system puts it.
+        let pos = saved.and_then(|w| Some(PhysicalPosition::new(w.x?, w.y?))).filter(|p| on_screen(target, *p));
+        let builder = match pos {
+            Some(p) => builder.with_position(p),
+            None => builder,
+        };
         let window = match builder.build(target) {
             Ok(w) => w,
             Err(e) => return self.toast(&format!("Cannot open {}: {e}", mode.name()), true),
@@ -251,7 +271,7 @@ impl App {
         #[cfg(not(target_os = "linux"))]
         let webview = builder.build(&window);
         match webview {
-            Ok(webview) => self.finder = Some(Finder { webview, window, mode, root, size }),
+            Ok(webview) => self.finder = Some(Finder { webview, window, mode, root, size, pos }),
             Err(e) => self.toast(&format!("Cannot open {}: {e}", mode.name()), true),
         }
     }
@@ -267,6 +287,9 @@ impl App {
             && !f.window.is_minimized()
         {
             f.size = f.window.inner_size().to_logical(f.window.scale_factor());
+            if let Ok(p) = f.window.outer_position() {
+                f.pos = Some(p);
+            }
         }
     }
 
@@ -274,9 +297,14 @@ impl App {
     /// another doqup.
     pub(crate) fn finder_settings(&self) -> Option<WindowState> {
         match &self.finder {
-            Some(f) => {
-                WindowState { width: f.size.width, height: f.size.height, maximized: f.window.is_maximized() }.sane()
+            Some(f) => WindowState {
+                width: f.size.width,
+                height: f.size.height,
+                maximized: f.window.is_maximized(),
+                x: f.pos.map(|p| p.x),
+                y: f.pos.map(|p| p.y),
             }
+            .sane(),
             None => saved_size(&self.settings),
         }
     }

@@ -44,14 +44,19 @@ impl Default for Settings {
     }
 }
 
-/// The window's size when not maximized, in logical pixels, and whether it
-/// was maximized.
+/// The window's size when not maximized, in logical pixels, whether it was
+/// maximized, and where it was then, if that is known: the top left corner
+/// of its frame, in physical pixels of the whole desktop.
 #[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
 pub struct WindowState {
     pub width: f64,
     pub height: f64,
     #[serde(default)]
     pub maximized: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub x: Option<i32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub y: Option<i32>,
 }
 
 pub const MIN_WIDTH: f64 = 420.0;
@@ -108,10 +113,16 @@ mod tests {
             gfm: false,
             pandoc: true,
             extra: false,
-            window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true }),
-            manager_window: Some(WindowState { width: 700.0, height: 500.0, maximized: false }),
+            window: Some(WindowState { width: 1200.0, height: 900.0, maximized: true, x: None, y: None }),
+            manager_window: Some(WindowState { width: 700.0, height: 500.0, maximized: false, x: None, y: None }),
             manager_split: Some(0.4),
-            finder_window: Some(WindowState { width: 600.0, height: 400.0, maximized: true }),
+            finder_window: Some(WindowState {
+                width: 600.0,
+                height: 400.0,
+                maximized: true,
+                x: Some(-1200),
+                y: Some(40),
+            }),
             editor: Some("gvim %s".into()),
         };
         s.save_to(&path).unwrap();
@@ -146,7 +157,7 @@ mod tests {
 
     #[test]
     fn insane_window_sizes_are_dropped() {
-        let w = |width, height| WindowState { width, height, maximized: false };
+        let w = |width, height| WindowState { width, height, maximized: false, x: None, y: None };
         assert!(w(1000.0, 800.0).sane().is_some());
         assert!(w(10.0, 800.0).sane().is_none());
         assert!(w(1000.0, f64::NAN).sane().is_none());

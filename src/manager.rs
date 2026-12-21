@@ -222,7 +222,14 @@ impl App {
     pub(crate) fn manager_settings(&self) -> (Option<WindowState>, Option<f64>) {
         match &self.manager {
             Some(m) => (
-                WindowState { width: m.size.width, height: m.size.height, maximized: m.window.is_maximized() }.sane(),
+                WindowState {
+                    width: m.size.width,
+                    height: m.size.height,
+                    maximized: m.window.is_maximized(),
+                    x: None,
+                    y: None,
+                }
+                .sane(),
                 self.settings.manager_split,
             ),
             None => saved_manager(&self.settings),
