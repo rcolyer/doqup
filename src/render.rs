@@ -83,6 +83,15 @@ pub fn render_file(path: &std::path::Path, flavor: Flavor) -> String {
 
 /// Renders a Markdown document to an HTML fragment.
 pub fn render(src: &str, flavor: Flavor) -> String {
+    // comrak misses a link definition with its address in <…> on the last
+    // line when no line break ends it, as when a file ends without one.
+    let owned;
+    let src = if src.ends_with('\n') {
+        src
+    } else {
+        owned = format!("{src}\n");
+        &owned
+    };
     let (yaml_meta, body) = pandoc::split_front_matter(src);
     let (meta, body) = if flavor.pandoc {
         let (block_meta, rest) = pandoc::split_title_block(body);
@@ -194,6 +203,18 @@ fn unescape(s: &str) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn link_definition_on_an_unended_last_line() {
+        for gfm in [false, true] {
+            for pandoc in [false, true] {
+                let src = "![][a]\n\n[a]: <data:image/png;base64,iVBORw0KGgo=>";
+                let html = super::render(src, super::Flavor { gfm, pandoc, extra: true });
+                assert!(html.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\""), "{html}");
+                assert!(!html.contains("[a]"), "{html}");
+            }
+        }
+    }
+
     #[test]
     fn outline_lists_headings_with_ids() {
         let html = render(
