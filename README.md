@@ -45,7 +45,8 @@ These show [`examples/code.md`](examples/code.md) and
   folder and all its subfolders, hidden ones aside. With no document open it searches the
   folder doqup was started in, or the home folder if that was doqup's own program folder.
   In either window the folder searched can be changed: type it, or choose it with
-  Browse…. Find, Find in Repo and Find in Directories each remember their last search
+  Browse…. Find in Repo then searches just that folder and below, still leaving out what
+  git ignores (or, in a folder outside any repository, everything but hidden folders). Find, Find in Repo and Find in Directories each remember their last search
   while doqup runs.
 - **Back and forward** buttons through the documents and `#sections` visited, returning
   to where each was scrolled; right-click either one for its list of steps.

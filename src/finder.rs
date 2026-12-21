@@ -30,7 +30,8 @@ const MIN_HEIGHT: f64 = 300.0;
 /// What the window searches.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Mode {
-    /// The git repository at `root`, leaving out what git ignores.
+    /// The git repository at `root`, leaving out what git ignores. A
+    /// folder within one: that part of it; a folder in none: all of it.
     Repo,
     /// The folder `root` and all below it.
     Dirs,
@@ -101,6 +102,11 @@ fn state(mode: Mode, root: &Path, query: Option<&str>) -> serde_json::Value {
         "root": root.display().to_string(),
         "name": repo_name(root),
     });
+    if mode == Mode::Repo {
+        let top = search::repo_root(root);
+        state["repo"] = json!(top.as_deref().map(repo_name));
+        state["top"] = json!(top.as_deref() == Some(root));
+    }
     if let Some(q) = query {
         state["query"] = json!(q);
     }
@@ -307,11 +313,7 @@ impl App {
             Msg::Browse { path } => {
                 let Some(f) = &self.finder else { return };
                 let start = typed_dir(&path).unwrap_or_else(|_| f.root.clone());
-                let what = if f.mode == Mode::Repo {
-                    "Choose a folder in a git repository"
-                } else {
-                    "Choose a folder to search"
-                };
+                let what = "Choose a folder to search";
                 if let Some(dir) = crate::dialogs::pick_folder(&f.window, what, Some(&start)) {
                     self.choose_finder_root(dir);
                 }
@@ -319,18 +321,9 @@ impl App {
         }
     }
 
-    /// Searches from `dir` from now on: in Find in Repo, from the top of the
-    /// repository holding it.
+    /// Searches from `dir` from now on, just as chosen.
     fn choose_finder_root(&mut self, dir: PathBuf) {
-        let Some(f) = &self.finder else { return };
-        let root = match f.mode {
-            Mode::Repo => match search::repo_root(&dir) {
-                Some(root) => root,
-                None => return self.finder_refused(&format!("{} is not in a git repository", dir.display())),
-            },
-            Mode::Dirs => dir,
-        };
-        self.set_finder_root(root, None);
+        self.set_finder_root(dir, None);
     }
 
     /// Says why a folder cannot be searched, and shows the one that is again.
@@ -366,7 +359,12 @@ impl App {
         };
         std::thread::spawn(move || {
             let files = match mode {
-                Mode::Repo => search::markdown_files(&root, search::is_markdown_source),
+                // git lists what is below `root` and not ignored; in no
+                // repository, the folders are walked as Find in Directories does.
+                Mode::Repo if search::repo_root(&root).is_some() => {
+                    search::markdown_files(&root, search::is_markdown_source)
+                }
+                Mode::Repo => search::markdown_files_below(&root, search::is_markdown_source),
                 Mode::Dirs => search::markdown_files_below(&root, search::is_markdown_source),
             };
             let results = search::search(&root, &files, &q);

@@ -322,6 +322,25 @@ mod tests {
     }
 
     #[test]
+    fn git_lists_a_folder_of_a_repository() {
+        let root = std::env::temp_dir().join(format!("doqup-git-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("docs/build")).unwrap();
+        let git = |args: &[&str]| Command::new("git").arg("-C").arg(&root).args(args).output();
+        // Without git there is nothing to test.
+        if !git(&["init", "-q"]).is_ok_and(|o| o.status.success()) {
+            return;
+        }
+        std::fs::write(root.join(".gitignore"), "build/\n").unwrap();
+        for f in ["top.md", "docs/a.md", "docs/build/out.md"] {
+            std::fs::write(root.join(f), "x").unwrap();
+        }
+        assert_eq!(markdown_files(&root.join("docs"), is_markdown_source), [root.join("docs/a.md")]);
+        assert_eq!(markdown_files(&root, is_markdown_source), [root.join("docs/a.md"), root.join("top.md")]);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
     fn searches_a_repository() {
         let root = std::env::temp_dir().join(format!("doqup-search-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);

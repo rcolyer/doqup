@@ -28,12 +28,21 @@
     $('base').value = state.root;
     if (!run) return;
     const repo = state.mode === 'repo';
-    $('base-label').textContent = repo ? 'Repository' : 'Folder';
-    $('where').replaceChildren(...(repo
-      ? ['Searches the Markdown files of the git repository ', el('b', { textContent: state.name }),
-        ', leaving out files git ignores.']
-      : ['Searches the Markdown files in ', el('b', { textContent: state.name }),
-        ' and all its subfolders, hidden folders aside.']));
+    const b = (text) => el('b', { textContent: text });
+    let where;
+    if (repo && state.top) {
+      where = ['Searches the Markdown files of the git repository ', b(state.name), ', leaving out files git ignores.'];
+    } else if (repo && state.repo) {
+      where = ['Searches the Markdown files in ', b(state.name), ' and all its subfolders, part of the git repository ',
+        b(state.repo), ', leaving out files git ignores.'];
+    } else if (repo) {
+      where = [b(state.name), ' is not in a git repository: searches all its Markdown files and subfolders, ' +
+        'hidden folders aside.'];
+    } else {
+      where = ['Searches the Markdown files in ', b(state.name), ' and all its subfolders, hidden folders aside.'];
+    }
+    $('base-label').textContent = repo && state.top ? 'Repository' : 'Folder';
+    $('where').replaceChildren(...where);
     $('query').placeholder = repo
       ? "Text to find in the repository's Markdown files"
       : 'Text to find in the Markdown files in this folder and its subfolders';
