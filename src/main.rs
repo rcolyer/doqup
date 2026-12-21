@@ -15,6 +15,7 @@ mod manager;
 mod menu;
 mod pandoc;
 mod pdf;
+mod refs;
 mod render;
 mod reveal;
 mod search;

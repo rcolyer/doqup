@@ -3,11 +3,12 @@
 use std::fmt::Write as _;
 
 use comrak::options::Plugins;
-use comrak::{Options, markdown_to_html, markdown_to_html_with_plugins};
+use comrak::{Options, markdown_to_html};
 use serde::{Deserialize, Serialize};
 
 use crate::highlight::CodeBlocks;
 use crate::pandoc::{self, Meta};
+use crate::refs;
 
 /// Which Markdown dialects are switched on. CommonMark, math and syntax
 /// highlighting are always on.
@@ -111,10 +112,10 @@ pub fn render(src: &str, flavor: Flavor) -> String {
     }
     if flavor.pandoc {
         let (pre, divs) = pandoc::preprocess(body);
-        let out = markdown_to_html_with_plugins(&pre, &options, &plugins);
+        let out = refs::to_html(&pre, &options, &plugins);
         html.push_str(&pandoc::postprocess(&out, &divs));
     } else {
-        html.push_str(&markdown_to_html_with_plugins(body, &options, &plugins));
+        html.push_str(&refs::to_html(body, &options, &plugins));
     }
     html
 }
@@ -212,6 +213,18 @@ mod tests {
                 assert!(html.contains("<img src=\"data:image/png;base64,iVBORw0KGgo=\""), "{html}");
                 assert!(!html.contains("[a]"), "{html}");
             }
+        }
+    }
+
+    #[test]
+    fn a_large_image_shown_twice_is_an_image_both_times() {
+        // The second expansion passes comrak's own limit: the document's size.
+        let data = format!("data:image/png;base64,{}", "A".repeat(200_000));
+        let src = format!("![][big]\n\ntext\n\n![][big]\n\n[big]: <{data}>\n");
+        for pandoc in [false, true] {
+            let html = render(&src, Flavor { gfm: true, pandoc, extra: true });
+            assert_eq!(html.matches(&format!("<img src=\"{data}\"")).count(), 2, "pandoc={pandoc}");
+            assert!(!html.contains("![]"));
         }
     }
 
