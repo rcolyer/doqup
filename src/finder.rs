@@ -16,7 +16,7 @@ use wry::{WebView, WebViewBuilder};
 
 use crate::search::{self, Query};
 use crate::settings::{Settings, WindowState};
-use crate::{App, UserEvent, background};
+use crate::{App, Leave, UserEvent, background};
 
 const HTML: &str = include_str!("../assets/finder.html");
 const CSS: &str = include_str!("../assets/finder.css");
@@ -241,7 +241,7 @@ impl App {
         let line_start = text[..start].rfind('\n').map_or(0, |i| i + 1);
         let line_end = text[start..].find('\n').map_or(text.len(), |i| start + i);
         self.find_text = query.to_string();
-        self.pending_find = Some(json!({
+        let find = Some(json!({
             "query": query,
             "occurrence": occurrence,
             "total": found.len(),
@@ -249,7 +249,13 @@ impl App {
             "lineNo": text[..start].matches('\n').count() + 1,
             "lines": text.matches('\n').count() + 1,
         }));
-        self.visit(path.to_path_buf(), None);
+        // Within the document on show it is only a move.
+        if self.doc.as_deref() == Some(path) {
+            self.pending_find = find;
+            self.visit(path.to_path_buf(), None);
+        } else {
+            self.leave(Leave::Open { path: path.to_path_buf(), find });
+        }
         self.window.set_focus();
     }
 }

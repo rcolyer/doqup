@@ -16,7 +16,7 @@ use wry::{WebView, WebViewBuilder};
 use crate::bookmarks::{self, Bookmark, Bookmarks, Item, Place, Step};
 use crate::history::Position;
 use crate::settings::{Settings, WindowState};
-use crate::{App, UserEvent, background, render, step_label};
+use crate::{App, Leave, UserEvent, background, render, step_label};
 
 const HTML: &str = include_str!("../assets/manager.html");
 const CSS: &str = include_str!("../assets/manager.css");
@@ -482,17 +482,19 @@ impl App {
                 });
                 self.manager_js(&format!("manager.setOutline({id}, {})", json!(headings)));
             }
-            // Done with the manager once the document is on show; if it
-            // cannot be, the manager stays to say why.
-            Msg::Open { id } => {
-                if self.open_bookmark(id) {
-                    self.close_manager();
-                    self.window.set_focus();
-                } else {
-                    self.manager_message("Cannot open that bookmark: the main window says why", true);
-                    self.manager_state(None, false);
-                }
-            }
+            Msg::Open { id } => self.leave(Leave::Bookmark { id, manager: true }),
+        }
+    }
+
+    /// Done with the manager once the bookmark's document is on show; if it
+    /// cannot be, the manager stays to say why.
+    pub(crate) fn manager_opened(&mut self, opened: bool) {
+        if opened {
+            self.close_manager();
+            self.window.set_focus();
+        } else {
+            self.manager_message("Cannot open that bookmark: the main window says why", true);
+            self.manager_state(None, false);
         }
     }
 }

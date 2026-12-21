@@ -76,6 +76,9 @@ pub enum UserEvent {
     ShowWindow,
     /// Closes even if the page never answered with its reading position.
     CloseNow,
+    /// Switches to other content (`App::leave`, by its number) even if the
+    /// page never answered.
+    LeaveNow(u64),
 }
 
 /// What the next page load is served with: shared with the protocol handler.
@@ -220,6 +223,18 @@ enum Capture {
     },
     /// Save the tracked bookmark, then close.
     Close,
+    /// Save the tracked bookmark, then switch to `App::leaving`.
+    Leave,
+}
+
+/// Other content to switch to, which ends the tracking of the bookmark in
+/// use. Links and back and forward are not this: they are followed.
+enum Leave {
+    /// A file from the Open dialog, a drop, the system or Find in Repo,
+    /// with the match to show for the last.
+    Open { path: PathBuf, find: Option<serde_json::Value> },
+    /// `manager`: opened from the Bookmark Manager.
+    Bookmark { id: u64, manager: bool },
 }
 
 /// Where the view goes when content is shown.
@@ -277,6 +292,10 @@ struct App {
     track_pending: bool,
     /// Waiting for the page's reading position before closing.
     closing: bool,
+    /// Waiting for it before switching to this.
+    leaving: Option<Leave>,
+    /// Counts the waits, so an old one's time limit does not end a new one.
+    leave_id: u64,
     /// The Bookmark Manager window, while open.
     manager: Option<manager::Manager>,
     /// The Find in Repo window, while open.
@@ -372,7 +391,8 @@ impl App {
         self.js(&format!("doqup.toast({}, {})", serde_json::to_string(text).unwrap(), error));
     }
 
-    /// Opens `path` as a new history step.
+    /// Opens `path` as a new history step. A tracked bookmark follows: for
+    /// content that is not reached from the document, see `leave`.
     fn visit(&mut self, path: PathBuf, anchor: Option<String>) {
         let path = std::path::absolute(&path).unwrap_or(path);
         let label = step_label(&path, anchor.as_deref());
@@ -571,7 +591,7 @@ impl App {
     fn open_dialog(&mut self) {
         let dir = self.doc.as_ref().and_then(|d| d.parent()).map(Path::to_path_buf);
         if let Some(path) = dialogs::open_markdown(&self.window, dir.as_deref()) {
-            self.visit(path, None);
+            self.leave(Leave::Open { path, find: None });
         }
     }
 
@@ -758,6 +778,7 @@ impl App {
             Capture::Add { track, folder } => self.save_bookmark(None, track, folder),
             Capture::Update { id, track } => self.save_bookmark(Some(id), track, None),
             Capture::Close => self.close_now(control_flow),
+            Capture::Leave => self.leave_now(),
         }
     }
 
@@ -766,6 +787,10 @@ impl App {
     /// where a new one goes, else the top level.
     fn save_bookmark(&mut self, id: Option<u64>, track: bool, folder: Option<u64>) {
         let (Some(mut bookmark), Some(path)) = (self.bookmark_now(), Bookmarks::path()) else { return };
+        // Tracking moves to this one: the other keeps where it got to.
+        if track && self.tracking.is_some() && self.tracking != id {
+            self.save_tracked();
+        }
         let Some(mut list) = self.load_bookmarks() else { return };
         bookmark.track = track;
         let name = bookmarks::label(&bookmark.current.file, &bookmarks::homes());
@@ -835,6 +860,50 @@ impl App {
         }
     }
 
+    /// Switches to other content. With a tracked bookmark in use, that is
+    /// once the page has said exactly where it is (or a moment has passed)
+    /// and the bookmark is saved. The latest request wins.
+    fn leave(&mut self, to: Leave) {
+        self.leaving = Some(to);
+        if self.tracking.is_none() || !self.ready {
+            return self.leave_now();
+        }
+        self.leave_id += 1;
+        self.js(&format!("doqup.capture({})", serde_json::to_string(&Capture::Leave).unwrap()));
+        let (id, proxy) = (self.leave_id, self.proxy.clone());
+        std::thread::spawn(move || {
+            std::thread::sleep(Duration::from_secs(1));
+            let _ = proxy.send_event(UserEvent::LeaveNow(id));
+        });
+    }
+
+    fn leave_now(&mut self) {
+        let Some(to) = self.leaving.take() else { return };
+        // The manager opens the bookmark in use where it shows it to be,
+        // which may just have been set there.
+        let reopened = matches!(to, Leave::Bookmark { id, manager: true } if self.tracking == Some(id));
+        if !reopened {
+            self.save_tracked();
+        }
+        match to {
+            Leave::Open { path, find } => {
+                self.tracking = None;
+                if find.is_some() {
+                    self.pending_find = find;
+                }
+                self.visit(path, None);
+                self.manager_state(None, false);
+            }
+            // Tracking changes only if the bookmark can be opened.
+            Leave::Bookmark { id, manager } => {
+                let opened = self.open_bookmark(id);
+                if manager {
+                    self.manager_opened(opened);
+                }
+            }
+        }
+    }
+
     /// Closes the window: with a tracked bookmark in use, once the page has
     /// said exactly where it is (or a moment has passed), so that the
     /// bookmark keeps the reading position.
@@ -862,9 +931,8 @@ impl App {
 
     /// Returns to a bookmark's browsing state: its checkboxes, zoom, back
     /// and forward history, document and scroll position. A tracked one is
-    /// tracked again from here.
-    /// Restores the browsing state bookmark `id` holds; any problem is
-    /// shown and gives false.
+    /// tracked again from here. Any problem is shown and gives false. Called
+    /// by way of `leave`, which saves the tracked bookmark in use first.
     fn open_bookmark(&mut self, id: u64) -> bool {
         let Some(list) = self.load_bookmarks() else { return false };
         let Some(bm) = list.get(id) else {
@@ -912,8 +980,7 @@ impl App {
     fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
         let id = |prefix: &str| cmd.strip_prefix(prefix).and_then(|id| id.parse::<u64>().ok());
         if let Some(id) = id(menu::BOOKMARK_OPEN) {
-            self.open_bookmark(id);
-            return;
+            return self.leave(Leave::Bookmark { id, manager: false });
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE) {
             return self.capture(Capture::Update { id, track: false }, control_flow);
         } else if let Some(id) = id(menu::BOOKMARK_UPDATE_TRACK) {
@@ -1343,6 +1410,8 @@ fn main() {
         shown: batch,
         tracking: None,
         track_pending: false,
+        leaving: None,
+        leave_id: 0,
         closing: false,
         manager: None,
         finder: None,
@@ -1413,7 +1482,7 @@ fn main() {
             // macOS: a file opened from Finder ("Open With", double click).
             Event::Opened { urls } => {
                 if let Some(path) = urls.iter().find_map(|u| u.to_file_path().ok()) {
-                    app.visit(path, None);
+                    app.leave(Leave::Open { path, find: None });
                 }
             }
             Event::UserEvent(UserEvent::Menu(e)) => app.command(e.id.0.as_str(), control_flow),
@@ -1427,7 +1496,8 @@ fn main() {
             }
             Event::UserEvent(UserEvent::ShowWindow) => app.show_window(),
             Event::UserEvent(UserEvent::CloseNow) => app.close_now(control_flow),
-            Event::UserEvent(UserEvent::Dropped(path)) => app.visit(path, None),
+            Event::UserEvent(UserEvent::LeaveNow(id)) if id == app.leave_id => app.leave_now(),
+            Event::UserEvent(UserEvent::Dropped(path)) => app.leave(Leave::Open { path, find: None }),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
             _ => {}
         }

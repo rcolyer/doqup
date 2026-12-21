@@ -53,9 +53,11 @@ These show [`examples/code.md`](examples/code.md) and
   where it is scrolled to, the back and forward history, the three toggles and the zoom.
   Choosing one returns to all of it. Update and Delete each open a list of the bookmarks;
   Update replaces the one you pick with where you are now. **Add and Track** and
-  **Update and Track** do the same and also keep the bookmark up to date: each move to
-  another document rewrites it, and closing doqup saves the reading position. A tracked
-  bookmark, marked `*` in the menu, is tracked again whenever you open it, until a plain
+  **Update and Track** do the same and also keep the bookmark up to date as you follow
+  links and go back and forward, and save the reading position when you leave it: on
+  closing doqup, choosing another bookmark, or opening a file any other way (File → Open,
+  a drop, Find in Repo), which also ends the tracking. A tracked bookmark, marked `*` in
+  the menu, is tracked again whenever you open it, until a plain
   Update makes it an ordinary bookmark. Folders of bookmarks show as submenus. Once
   there are folders, Add and Add and Track open a list of them to add into; clicking
   Add or Add and Track itself, or Top Level in that list, still adds at the top.
