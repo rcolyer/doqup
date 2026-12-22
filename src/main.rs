@@ -976,6 +976,21 @@ impl App {
         true
     }
 
+    /// Opens the user guide built into doqup (`using_doqup.md`), as a file
+    /// in doqup's cache folder, so it reads like any other document.
+    fn open_guide(&mut self) {
+        const GUIDE: &str = include_str!("../using_doqup.md");
+        let dir = dirs::cache_dir().unwrap_or_else(std::env::temp_dir).join("doqup");
+        let path = dir.join("using_doqup.md");
+        // Written again only if this doqup's guide differs.
+        if std::fs::read_to_string(&path).ok().as_deref() != Some(GUIDE)
+            && let Err(e) = std::fs::create_dir_all(&dir).and_then(|_| std::fs::write(&path, GUIDE))
+        {
+            return self.toast(&format!("Cannot open the guide: {e}"), true);
+        }
+        self.leave(Leave::Open { path, find: None });
+    }
+
     fn zoom(&mut self, factor: Option<f64>) {
         self.set_zoom(match factor {
             Some(f) => (self.zoom * f).clamp(0.3, 4.0),
@@ -1029,6 +1044,7 @@ impl App {
             }
             #[cfg(target_os = "linux")]
             menu::ABOUT => about::show(&self.window),
+            menu::GUIDE => self.open_guide(),
             menu::PRINT => {
                 if let Err(e) = pdf::print(&self.webview, &self.window) {
                     self.toast(&format!("Cannot print: {e}"), true);

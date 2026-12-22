@@ -19,6 +19,7 @@ pub const FIND_REPO: &str = "find_repo";
 pub const FIND_DIRS: &str = "find_dirs";
 #[cfg(target_os = "linux")]
 pub const ABOUT: &str = "about";
+pub const GUIDE: &str = "guide";
 pub const PRINT: &str = "print";
 pub const EXPORT_PDF: &str = "export_pdf";
 pub const QUIT: &str = "quit";
@@ -53,6 +54,9 @@ pub struct AppMenu {
     update: Submenu,
     update_track: Submenu,
     delete: Submenu,
+    /// Made macOS's Help menu once the menu bar is in place.
+    #[cfg(target_os = "macos")]
+    help: Submenu,
 }
 
 /// The fixed items at the top of the Bookmarks menu: Add, Add and Track,
@@ -288,10 +292,28 @@ impl AppMenu {
         .unwrap();
         menu.append_items(&[&file, &edit, &bookmarks, &view]).unwrap();
 
+        let guide = MenuItem::with_id(GUIDE, "&Using doqup", true, None);
+        // On macOS About is in the app menu.
+        #[cfg(target_os = "macos")]
+        let help = Submenu::with_items("Help", true, &[&guide]).unwrap();
         #[cfg(not(target_os = "macos"))]
-        menu.append(&Submenu::with_items("&Help", true, &[&about()]).unwrap()).unwrap();
+        let help = Submenu::with_items("&Help", true, &[&guide, &sep(), &about()]).unwrap();
+        menu.append(&help).unwrap();
 
-        AppMenu { menu, find_repo, gfm, pandoc, extra, dark: dark_item, bookmarks, update, update_track, delete }
+        AppMenu {
+            menu,
+            find_repo,
+            gfm,
+            pandoc,
+            extra,
+            dark: dark_item,
+            bookmarks,
+            update,
+            update_track,
+            delete,
+            #[cfg(target_os = "macos")]
+            help,
+        }
     }
 
     /// Lists `entries` in the Bookmarks menu and in its Update and Delete
@@ -352,6 +374,7 @@ impl AppMenu {
         {
             let _ = window;
             self.menu.init_for_nsapp();
+            self.help.set_as_help_menu_for_nsapp();
         }
     }
 }

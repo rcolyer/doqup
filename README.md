@@ -12,6 +12,9 @@ A fast, cross-platform Markdown viewer written in Rust, for Linux, Windows, and 
 These show [`examples/code.md`](examples/code.md) and
 [`examples/images.md`](examples/images.md) on Linux.
 
+For a full guide to every feature, see **[Using doqup](using_doqup.md)**, which is also
+built into doqup under **Help → Using doqup**.
+
 - **GitHub Flavored Markdown** (toggle, on by default): tables, task lists, strikethrough,
   autolinks, footnotes, alerts (`> [!NOTE]`), emoji shortcodes (`:tada:`), and math in
   `` $`…`$ `` and ```` ```math ```` blocks.

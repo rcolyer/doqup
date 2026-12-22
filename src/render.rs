@@ -229,6 +229,19 @@ mod tests {
     }
 
     #[test]
+    fn the_guide_links_only_to_its_own_headings() {
+        let guide = include_str!("../using_doqup.md");
+        for flavor in [Flavor::default(), Flavor { gfm: false, pandoc: false, extra: false }] {
+            let html = super::render(guide, flavor);
+            let links: Vec<&str> = html.split("href=\"#").skip(1).filter_map(|s| s.split('"').next()).collect();
+            assert!(links.len() >= 10, "the contents are links");
+            for id in links {
+                assert!(html.contains(&format!("id=\"{id}\"")), "no heading for #{id}");
+            }
+        }
+    }
+
+    #[test]
     fn outline_lists_headings_with_ids() {
         let html = render(
             "# Title & 1 < 2\n\ntext\n\n## Part *one*\n\n<h3>no id</h3>\n\n### Deep [link](x.md)\n",
