@@ -60,6 +60,8 @@ fn platform() -> &'static str {
 pub struct Page {
     pub dark: bool,
     pub flavor: Flavor,
+    /// The document's zoom (the toolbar keeps its size).
+    pub zoom: f64,
     /// The document to show, if it lives in the folder of the page asked for.
     pub doc: Option<PageDoc>,
 }
@@ -125,6 +127,9 @@ fn index_html(page: &Page) -> String {
             let json = serde_json::to_string(pos).expect("position serializes");
             view.push_str(&format!(" data-scroll=\"{}\"", escape_attr(&json)));
         }
+    }
+    if page.zoom != 1.0 && page.zoom.is_finite() && page.zoom > 0.0 {
+        view.push_str(&format!(" style=\"zoom: {}\"", page.zoom));
     }
     // One pass, so text from the document is never taken for a placeholder.
     fill(INDEX_HTML, |key| match key {
@@ -329,7 +334,7 @@ mod tests {
     use super::*;
 
     fn page(doc: Option<PageDoc>) -> String {
-        index_html(&Page { dark: true, flavor: Flavor { gfm: true, pandoc: false, extra: true }, doc })
+        index_html(&Page { dark: true, flavor: Flavor { gfm: true, pandoc: false, extra: true }, zoom: 1.0, doc })
     }
 
     #[test]

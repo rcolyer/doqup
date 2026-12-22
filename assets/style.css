@@ -262,6 +262,8 @@ mark.doqup-find.current { background: var(--find-current); color: #000; }
 @page { margin: 18mm 16mm; }
 @media print {
   #toolbar, #toast, .context-menu, #path-tip, .modal { display: none !important; }
+  /* The zoom is for the screen. */
+  #content { zoom: 1 !important; }
   mark.doqup-find { background: none !important; color: inherit !important; }
   html, body { background: #fff; color: #000; }
   .markdown-body { max-width: none; padding: 0; font-size: 11pt; orphans: 3; widows: 3; }

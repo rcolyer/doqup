@@ -86,6 +86,8 @@ pub enum UserEvent {
 #[derive(Default)]
 struct PageState {
     flavor: Flavor,
+    /// The document's zoom.
+    zoom: f64,
     doc: Option<PathBuf>,
     anchor: Option<String>,
     scroll: Option<Position>,
@@ -954,8 +956,7 @@ impl App {
         if rerender {
             self.apply_flavor(bm.flavor());
         }
-        self.zoom = bm.zoom();
-        let _ = self.webview.zoom(self.zoom);
+        self.set_zoom(bm.zoom());
         let steps = bm.back.iter().chain(std::iter::once(&bm.current)).chain(&bm.forward).map(|s| {
             let path = std::path::absolute(&s.file).unwrap_or(s.file.clone());
             let label = if s.label.is_empty() { step_label(&path, s.anchor.as_deref()) } else { s.label.clone() };
@@ -976,11 +977,19 @@ impl App {
     }
 
     fn zoom(&mut self, factor: Option<f64>) {
-        self.zoom = match factor {
+        self.set_zoom(match factor {
             Some(f) => (self.zoom * f).clamp(0.3, 4.0),
             None => 1.0,
-        };
-        let _ = self.webview.zoom(self.zoom);
+        });
+    }
+
+    /// Zooms the document only: the toolbar and the find bar keep their size.
+    fn set_zoom(&mut self, zoom: f64) {
+        self.zoom = zoom;
+        self.page.lock().unwrap().zoom = zoom;
+        if self.ready {
+            self.js(&format!("doqup.setZoom({zoom})"));
+        }
     }
 
     fn command(&mut self, cmd: &str, control_flow: &mut ControlFlow) {
@@ -1055,6 +1064,8 @@ impl App {
         match msg {
             Ipc::Ready { prefilled } => {
                 self.ready = true;
+                // In case it changed while the page loaded (the page ignores no change).
+                self.js(&format!("doqup.setZoom({})", self.zoom));
                 let view = self.pending_view.take().unwrap_or(View::Target(None));
                 if !self.find_text.is_empty() {
                     self.js(&format!("doqup.setFindText({})", serde_json::to_string(&self.find_text).unwrap()));
@@ -1324,8 +1335,13 @@ fn main() {
 
     let syntax_css: Arc<[u8]> = highlight::css().into_bytes().into();
     let start_doc = cli.file.as_ref().map(|f| std::path::absolute(f).unwrap_or(f.clone()));
-    let page =
-        Arc::new(Mutex::new(PageState { flavor, doc: start_doc, anchor: cli.section.clone(), ..Default::default() }));
+    let page = Arc::new(Mutex::new(PageState {
+        flavor,
+        zoom: 1.0,
+        doc: start_doc,
+        anchor: cli.section.clone(),
+        ..Default::default()
+    }));
     let serve_page = page.clone();
     let serve_dark = dark.clone();
     let ipc_proxy = proxy.clone();
@@ -1343,7 +1359,7 @@ fn main() {
                     anchor: state.anchor.clone(),
                     scroll: state.scroll.clone(),
                 });
-                serve::Page { dark: serve_dark.load(Ordering::Relaxed), flavor: state.flavor, doc }
+                serve::Page { dark: serve_dark.load(Ordering::Relaxed), flavor: state.flavor, zoom: state.zoom, doc }
             })
         })
         .with_ipc_handler(move |req| {

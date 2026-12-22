@@ -30,6 +30,17 @@ window.MathJax = {
 
   // How far the view is scrolled. Not scrollY, which is rounded: when
   // zoomed, a CSS pixel is not a whole number of screen pixels.
+  // The document's zoom (CSS zoom on #content, so the toolbar and find bar
+  // keep their size), as served (read once the page is parsed) or as Rust
+  // last set it.
+  let zoom = 1;
+
+  // The width the text is laid out in, in unzoomed pixels: it changes as
+  // the window or the zoom does, and with it how the text flows.
+  function textWidth(content) {
+    return content.getBoundingClientRect().width / zoom;
+  }
+
   function scrolledTo() {
     return Math.max(0, -document.documentElement.getBoundingClientRect().top);
   }
@@ -52,7 +63,7 @@ window.MathJax = {
   function position() {
     const content = document.getElementById('content');
     const y = scrolledTo();
-    const pos = { y, width: content.clientWidth, block: null, offset: 0 };
+    const pos = { y, width: textWidth(content), block: null, offset: 0 };
     const blocks = content.children;
     // The first block whose bottom is below the top of the view.
     let lo = 0, hi = blocks.length;
@@ -94,7 +105,7 @@ window.MathJax = {
     const content = document.getElementById('content');
     const y = Number(pos.y) || 0;
     const measured = pos.width != null;
-    if (measured && Math.abs(content.clientWidth - pos.width) < 1) return y;
+    if (measured && Math.abs(textWidth(content) - pos.width) < 1) return y;
     // The top stays the top, however the text flows.
     if (measured && y <= 0) return 0;
     const blocks = content.children;
@@ -147,6 +158,30 @@ window.MathJax = {
   }
 
   // Back or forward within the same document: just move the view.
+  // Scrolls `el` to the top of the view, below the toolbar (as a jump to a
+  // #target does), or with `center` to the middle. Worked out here rather
+  // than by scrollIntoView, which WebKit gets wrong in zoomed content.
+  function reveal(el, center) {
+    // Brings it into view across any box that scrolls on its own (a wide
+    // code block, say); the window is placed below.
+    el.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    const r = el.getBoundingClientRect();
+    const pad = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+    const y = center ? r.top + r.height / 2 - (window.innerHeight + pad) / 2 : r.top - pad;
+    scrollExactly(Math.max(0, scrolledTo() + y));
+  }
+
+  // Zooms the document, keeping the place read at the top of the view.
+  function setZoom(z) {
+    if (!(z > 0) || z === zoom) return;
+    flushScroll();
+    const pos = position();
+    zoom = z;
+    document.getElementById('content').style.zoom = z === 1 ? '' : String(z);
+    scrollExactly(offsetFor(pos));
+    reportScroll();
+  }
+
   function restore(nav, pos) {
     flushScroll();
     held = null;
@@ -224,7 +259,7 @@ window.MathJax = {
   let held = null;
 
   function holdHeading() {
-    new ResizeObserver(() => held?.scrollIntoView()).observe(document.getElementById('content'));
+    new ResizeObserver(() => held && reveal(held)).observe(document.getElementById('content'));
     for (const type of ['wheel', 'keydown', 'mousedown', 'touchstart']) {
       window.addEventListener(type, () => { held = null; }, { capture: true, passive: true });
     }
@@ -253,7 +288,7 @@ window.MathJax = {
     if (payload.anchor) {
       const target = document.getElementById(payload.anchor);
       if (target) {
-        target.scrollIntoView();
+        reveal(target);
         held = target;
         send({ cmd: 'label', nav: payload.nav, heading: target.textContent });
       }
@@ -490,7 +525,7 @@ window.MathJax = {
       flushScroll();
       currentNav = null;
       send({ cmd: 'anchor', anchor, heading: target.textContent });
-      target.scrollIntoView();
+      reveal(target);
       return;
     }
     event.preventDefault();
@@ -848,7 +883,7 @@ window.MathJax = {
         d.open = true;
       }
       held = null;
-      parts[0].scrollIntoView({ block: 'center', inline: 'nearest' });
+      reveal(parts[0], true);
     }
     updateFindCount();
   }
@@ -998,6 +1033,7 @@ window.MathJax = {
   }
 
   document.addEventListener('DOMContentLoaded', () => {
+    zoom = parseFloat(document.getElementById('content').style.zoom) || 1;
     trackToolbarHeight();
     holdHeading();
     initEditorDialog();
@@ -1054,7 +1090,7 @@ window.MathJax = {
       const heading = content.querySelector('#title-block-header .title, h1');
       if (heading) document.title = heading.textContent.trim();
       const target = content.dataset.anchor && document.getElementById(content.dataset.anchor);
-      if (target) target.scrollIntoView();
+      if (target) reveal(target);
       else if (content.dataset.scroll) scrollExactly(offsetFor(JSON.parse(content.dataset.scroll)));
     }
     send({ cmd: 'ready', prefilled });
@@ -1065,7 +1101,7 @@ window.MathJax = {
   }
 
   window.doqup = {
-    setContent, setFlavor, setTheme, setHistory, setNav, restore, capture, showEditorDialog, toast,
+    setContent, setFlavor, setTheme, setZoom, setHistory, setNav, restore, capture, showEditorDialog, toast,
     openFind, setFindText, findAt,
   };
 })();
