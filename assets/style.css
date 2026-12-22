@@ -150,7 +150,9 @@ mark.doqup-find.current { background: var(--find-current); color: #000; }
 .modal-buttons .primary:disabled { opacity: 0.5; cursor: default; filter: none; }
 
 /* Document --------------------------------------------------------------- */
-.markdown-body { max-width: 900px; margin: 0 auto; padding: 32px 40px 64px; word-wrap: break-word; }
+/* app.js narrows the sides (--side) before the text when the window is
+   narrow, down to a few screen pixels, at any zoom. */
+.markdown-body { max-width: 900px; margin: 0 auto; padding: 32px var(--side, 40px) 64px; word-wrap: break-word; }
 .welcome { text-align: center; color: var(--muted); margin-top: 8vh; }
 .welcome h1 { border: none; margin: 0 0 12px; padding: 0; line-height: 0; }
 .welcome .logo { width: min(240px, 50vw); height: auto; color: var(--logo-ink); }

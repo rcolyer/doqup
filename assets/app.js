@@ -171,6 +171,18 @@ window.MathJax = {
     scrollExactly(Math.max(0, scrolledTo() + y));
   }
 
+  // The document's sides, which give way before its text as the window
+  // narrows or the zoom grows, down to a few screen pixels. Its widest text
+  // and its sides are as style.css sets them: 900px less 40px a side.
+  const TEXT = 820, SIDE = 40, EDGE = 8;
+  function fitSides() {
+    const content = document.getElementById('content');
+    if (!content) return;
+    const room = content.parentElement.clientWidth / zoom;
+    const side = Math.min(SIDE, Math.max(EDGE / zoom, (room - TEXT) / 2));
+    content.style.setProperty('--side', side + 'px');
+  }
+
   // Zooms the document, keeping the place read at the top of the view.
   function setZoom(z) {
     if (!(z > 0) || z === zoom) return;
@@ -178,6 +190,7 @@ window.MathJax = {
     const pos = position();
     zoom = z;
     document.getElementById('content').style.zoom = z === 1 ? '' : String(z);
+    fitSides();
     scrollExactly(offsetFor(pos));
     reportScroll();
   }
@@ -1034,6 +1047,8 @@ window.MathJax = {
 
   document.addEventListener('DOMContentLoaded', () => {
     zoom = parseFloat(document.getElementById('content').style.zoom) || 1;
+    fitSides();
+    window.addEventListener('resize', fitSides);
     trackToolbarHeight();
     holdHeading();
     initEditorDialog();
