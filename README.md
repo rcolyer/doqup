@@ -58,6 +58,8 @@ built into doqup under **Help → Using doqup**.
   the system's file browser at its folder with the file selected.
 - **Open Link in New Window**, in a link's right-click menu, opens a Markdown document in a
   second window, at the section the link names.
+- **Save Image As** and **Copy Image**, in an image's right-click menu, save a copy of the
+  image or put the picture on the clipboard.
 - **Bookmarks** (Ctrl+D to add) save the whole browsing state: the document and exactly
   where it is scrolled to, the back and forward history, the three toggles and the zoom.
   Choosing one returns to all of it. Update and Delete each open a list of the bookmarks;

@@ -62,6 +62,10 @@ renders it again by hand.
 Right-click a link for **Open Link in New Window**, which opens a Markdown
 document in a second doqup window, at the section the link names.
 
+Right-click an image for **Save Image As**, which asks where to save a copy of
+it, **Copy Image**, which puts the picture on the clipboard for pasting into
+other programs, and **Copy Image Address**.
+
 ### Back and forward
 
 The **‹** and **›** buttons at the left of the toolbar move back and forward

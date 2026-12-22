@@ -4,13 +4,13 @@
 #[cfg(target_os = "linux")]
 mod about;
 mod bookmarks;
+mod context_menu;
 mod dialogs;
 mod editor;
 mod finder;
 mod highlight;
 mod history;
 mod icon;
-mod link_menu;
 mod manager;
 mod menu;
 mod pandoc;
@@ -73,6 +73,8 @@ pub enum UserEvent {
     BookmarksChanged,
     Dropped(PathBuf),
     ExportDone(PathBuf, Result<(), String>),
+    /// A message for the user, and whether it is an error.
+    Toast(String, bool),
     /// Shows the window even if the page never reported ready.
     ShowWindow,
     /// Closes even if the page never answered with its reading position.
@@ -1405,6 +1407,42 @@ fn main() {
         .with_background_color(background(dark.load(Ordering::Relaxed)))
         .with_devtools(cfg!(debug_assertions))
         .with_clipboard(true);
+    // "Save Image As" of an image from the web downloads it: ask where to.
+    // WebView2 asks by itself, as long as no handler is set.
+    #[cfg(not(target_os = "windows"))]
+    let builder = {
+        #[cfg(target_os = "linux")]
+        let parent = {
+            use tao::platform::unix::WindowExtUnix;
+            window.gtk_window().clone()
+        };
+        // Where each download goes, by its address: none if it was refused.
+        let chosen =
+            std::rc::Rc::new(std::cell::RefCell::new(std::collections::HashMap::<String, Option<PathBuf>>::new()));
+        let chosen_done = chosen.clone();
+        let saved_proxy = proxy.clone();
+        builder
+            .with_download_started_handler(move |url, destination| {
+                let name = context_menu::image_name(&url);
+                #[cfg(target_os = "linux")]
+                let path = context_menu::ask_where(&parent, &name);
+                #[cfg(target_os = "macos")]
+                let path = context_menu::ask_where(&name);
+                if let Some(path) = &path {
+                    *destination = path.clone();
+                }
+                let accepted = path.is_some();
+                chosen.borrow_mut().insert(url, path);
+                accepted
+            })
+            .with_download_completed_handler(move |url, _path, success| {
+                // The path is unknown on macOS, so it comes from the choice.
+                if let Some(Some(path)) = chosen_done.borrow_mut().remove(&url) {
+                    let text = if success { "Saved" } else { "Cannot save" };
+                    let _ = saved_proxy.send_event(UserEvent::Toast(format!("{text} {}", path.display()), !success));
+                }
+            })
+    };
 
     #[cfg(target_os = "linux")]
     let webview = {
@@ -1417,7 +1455,10 @@ fn main() {
     let webview = webview.expect("cannot create web view");
     #[cfg(target_os = "linux")]
     configure_webview(&webview);
-    link_menu::remove_download(&webview);
+    let toast_proxy = proxy.clone();
+    context_menu::adjust(&webview, move |text, error| {
+        let _ = toast_proxy.send_event(UserEvent::Toast(text, error));
+    });
     // Load only now: some settings (compositing) break input if they change
     // after a page has started loading.
     webview.load_url(&start_url).expect("cannot load page");
@@ -1544,6 +1585,7 @@ fn main() {
             Event::UserEvent(UserEvent::LeaveNow(id)) if id == app.leave_id => app.leave_now(),
             Event::UserEvent(UserEvent::Dropped(path)) => app.leave(Leave::Open { path, find: None }),
             Event::UserEvent(UserEvent::ExportDone(path, result)) => app.export_done(path, result, control_flow),
+            Event::UserEvent(UserEvent::Toast(text, error)) => app.toast(&text, error),
             _ => {}
         }
     });

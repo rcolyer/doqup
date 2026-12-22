@@ -94,6 +94,31 @@ pub fn save_pdf(window: &Window, dir: Option<&Path>, name: &str) -> Option<PathB
     file
 }
 
+/// Asks where to save an image, offering `suggested`: a folder and a name.
+#[cfg(target_os = "linux")]
+pub fn save_image(parent: &impl gtk::glib::object::IsA<gtk::Window>, suggested: &Path) -> Option<PathBuf> {
+    use gtk::prelude::*;
+
+    let dialog = gtk::FileChooserNative::new(
+        Some("Save Image"),
+        Some(parent),
+        gtk::FileChooserAction::Save,
+        Some("_Save"),
+        Some("_Cancel"),
+    );
+    dialog.set_do_overwrite_confirmation(true);
+    if let Some(dir) = suggested.parent() {
+        let _ = dialog.set_current_folder(dir);
+    }
+    if let Some(name) = suggested.file_name() {
+        dialog.set_current_name(&name.to_string_lossy());
+    }
+    let response = dialog.run();
+    let file = (response == gtk::ResponseType::Accept).then(|| dialog.filename()).flatten();
+    dialog.destroy();
+    file
+}
+
 #[cfg(not(target_os = "linux"))]
 pub fn open_markdown(window: &Window, dir: Option<&Path>) -> Option<PathBuf> {
     let mut dialog = rfd::FileDialog::new()
@@ -125,6 +150,19 @@ pub fn save_pdf(window: &Window, dir: Option<&Path>, name: &str) -> Option<PathB
         .set_parent(window);
     if let Some(dir) = dir {
         dialog = dialog.set_directory(dir);
+    }
+    dialog.save_file()
+}
+
+/// Asks where to save an image, offering `suggested`: a folder and a name.
+#[cfg(target_os = "macos")]
+pub fn save_image(suggested: &Path) -> Option<PathBuf> {
+    let mut dialog = rfd::FileDialog::new().set_title("Save Image");
+    if let Some(dir) = suggested.parent() {
+        dialog = dialog.set_directory(dir);
+    }
+    if let Some(name) = suggested.file_name() {
+        dialog = dialog.set_file_name(name.to_string_lossy());
     }
     dialog.save_file()
 }
