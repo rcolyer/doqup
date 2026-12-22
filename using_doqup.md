@@ -288,6 +288,10 @@ blocks, images, tables and short quotes move whole to the next page rather
 than break, unless they are too long for one page. A heading moves with what
 follows it rather than end a page.
 
+Links in an exported PDF can be clicked: links to web pages open them, links
+within the document go to the page the section is on, and links to other
+files open those files.
+
 ## Appearance
 
 **View → Dark Mode** switches between light and dark. Until you choose, doqup

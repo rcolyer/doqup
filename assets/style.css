@@ -270,6 +270,16 @@ mark.doqup-find.current { background: var(--find-current); color: #000; }
   html, body { background: #fff; color: #000; }
   .markdown-body { max-width: none; padding: 0; font-size: 11pt; orphans: 3; widows: 3; }
   .markdown-body a.anchor { display: none; }
+  /* Marks for the PDF's links, which doqup takes out again (app.js). */
+  [data-pdf-mark] {
+    background: var(--pdf-mark) !important; border-radius: 0 !important;
+    print-color-adjust: exact !important; -webkit-print-color-adjust: exact !important;
+  }
+  /* Where it stands in the flow, without moving anything. */
+  [data-pdf-place]::before {
+    content: ''; position: absolute; width: 1px; height: 1px; background: var(--pdf-place);
+    print-color-adjust: exact; -webkit-print-color-adjust: exact;
+  }
 
   /* Code: a block moves whole to the next page rather than split, unless
      it is long (app.js marks those), when it may split between lines,

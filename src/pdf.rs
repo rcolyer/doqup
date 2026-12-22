@@ -50,13 +50,38 @@ pub fn print(webview: &WebView, _window: &Window) -> Result<(), String> {
     webview.print().map_err(|e| e.to_string())
 }
 
+/// Exports with the document's links marked (see `pdfLinks` in app.js),
+/// then makes the marks the PDF's links.
 #[cfg(target_os = "linux")]
 pub fn export(webview: &WebView, _window: &Window, path: &Path, done: Done) {
+    use wry::WebViewExtUnix;
+
+    use webkit2gtk::WebViewExt;
+
+    let view = webview.webview();
+    let printed = view.clone();
+    let path = path.to_path_buf();
+    // Deprecated for a call that needs WebKitGTK 2.40.
+    #[allow(deprecated)]
+    view.run_javascript("JSON.stringify(doqup.pdfLinks(true))", None::<&gtk::gio::Cancellable>, move |result| {
+        // Without its links, the PDF is still worth having.
+        let json = result.ok().and_then(|r| r.js_value()).map(|v| v.to_string());
+        let links = json.and_then(|j| serde_json::from_str(&j).ok()).unwrap_or_default();
+        let target = path.clone();
+        print_to(
+            &printed,
+            &target,
+            Box::new(move |result| done(result.and_then(|()| crate::pdf_links::add(&path, &links)))),
+        );
+    });
+}
+
+#[cfg(target_os = "linux")]
+fn print_to(view: &webkit2gtk::WebView, path: &Path, done: Done) {
     use std::cell::RefCell;
     use std::rc::Rc;
 
     use webkit2gtk::PrintOperationExt;
-    use wry::WebViewExtUnix;
 
     let uri = match gtk::glib::filename_to_uri(path, None) {
         Ok(uri) => uri,
@@ -67,7 +92,7 @@ pub fn export(webview: &WebView, _window: &Window, path: &Path, done: Done) {
     settings.set(gtk::PRINT_SETTINGS_OUTPUT_FILE_FORMAT, Some("pdf"));
     settings.set(gtk::PRINT_SETTINGS_OUTPUT_URI, Some(uri.as_str()));
 
-    let op = webkit2gtk::PrintOperation::new(&webview.webview());
+    let op = webkit2gtk::PrintOperation::new(view);
     op.set_print_settings(&settings);
     op.set_page_setup(&page_setup());
 

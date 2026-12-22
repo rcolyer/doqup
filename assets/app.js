@@ -322,6 +322,79 @@ window.MathJax = {
   // between pages; shorter ones, and short quotes and alerts, move whole
   // to the next page instead (see the print rules in style.css).
   const LONG_BLOCK_LINES = 15;
+  // PDF export: every link of the document and where it leads, for the
+  // PDF's own links. A link to another file of ours leads to the file
+  // itself (file://) while the PDF is made. With `mark`, for Linux, each
+  // link is painted in a colour of its own, and each place a link leads to
+  // gets a one-pixel dot of its own, in print only: doqup finds these in the PDF, turns
+  // them into links and removes them (see pdf_links.rs). Number n is the colour
+  // rgb(253, n >> 8, n & 255): links are 1 to links.length, places follow.
+  let pdfUndo = [];
+  function pdfLinks(mark) {
+    pdfDone();
+    const content = document.getElementById('content');
+    if (!content) return { links: [] };
+    const here = location.href.split('#')[0];
+    const fsRoot = location.protocol + '//' + location.host + '/fs/';
+    const links = [];
+    const places = new Map();
+    // Painted in print only (style.css), so the window does not change.
+    const color = (n) => 'rgb(253, ' + (n >> 8) + ', ' + (n & 255) + ')';
+    for (const a of content.querySelectorAll('a[href]:not(.anchor)')) {
+      const url = a.href;
+      const hash = url.indexOf('#');
+      let link;
+      if (hash >= 0 && url.slice(0, hash) === here) {
+        let target = null;
+        try { target = document.getElementById(decodeURIComponent(url.slice(hash + 1))); } catch (e) {}
+        if (!target) continue;
+        if (!places.has(target)) places.set(target, places.size);
+        link = { place: places.get(target) };
+      } else if (url.startsWith(fsRoot)) {
+        const file = 'file:///' + url.slice(fsRoot.length);
+        const old = a.getAttribute('href');
+        a.setAttribute('href', file);
+        pdfUndo.push(() => a.setAttribute('href', old));
+        link = { uri: file };
+      } else if (/^(https?|ftp|mailto|tel):/i.test(url)) {
+        link = { uri: url };
+      } else {
+        continue;
+      }
+      links.push(link);
+      if (mark) {
+        // Its pictures too, which stand taller than its line.
+        for (const el of [a, ...a.querySelectorAll('img, svg, video')]) {
+          el.style.setProperty('--pdf-mark', color(links.length));
+          el.dataset.pdfMark = '';
+          pdfUndo.push(() => {
+            el.style.removeProperty('--pdf-mark');
+            if (!el.getAttribute('style')) el.removeAttribute('style');
+            delete el.dataset.pdfMark;
+          });
+        }
+      }
+    }
+    if (mark) {
+      places.forEach((i, target) => {
+        target.style.setProperty('--pdf-place', color(links.length + 1 + i));
+        target.dataset.pdfPlace = '';
+        pdfUndo.push(() => {
+          target.style.removeProperty('--pdf-place');
+          if (!target.getAttribute('style')) target.removeAttribute('style');
+          delete target.dataset.pdfPlace;
+        });
+      });
+    }
+    return { links };
+  }
+
+  // Puts the document back as it was before pdfLinks.
+  function pdfDone() {
+    pdfUndo.reverse().forEach((undo) => undo());
+    pdfUndo = [];
+  }
+
   // Tables taller than this (half a Letter page inside the margins) may
   // split between rows, unless a cell spans rows: those only split when taller
   // than a page.
@@ -1117,6 +1190,6 @@ window.MathJax = {
 
   window.doqup = {
     setContent, setFlavor, setTheme, setZoom, setHistory, setNav, restore, capture, showEditorDialog, toast,
-    openFind, setFindText, findAt,
+    openFind, setFindText, findAt, pdfLinks, pdfDone,
   };
 })();

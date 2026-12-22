@@ -15,6 +15,8 @@ mod manager;
 mod menu;
 mod pandoc;
 mod pdf;
+#[cfg(target_os = "linux")]
+mod pdf_links;
 mod refs;
 mod render;
 mod reveal;
@@ -630,6 +632,10 @@ impl App {
             return;
         }
         self.exporting = true;
+        // Links to files of ours lead to the files themselves in the PDF.
+        // On Linux, pdf::export asks for the links itself (pdf_links.rs).
+        #[cfg(not(target_os = "linux"))]
+        self.js("doqup.pdfLinks(false)");
         let proxy = self.proxy.clone();
         let target = path.clone();
         pdf::export(
@@ -1173,6 +1179,7 @@ impl App {
 
     fn export_done(&mut self, path: PathBuf, result: Result<(), String>, control_flow: &mut ControlFlow) {
         self.exporting = false;
+        self.js("doqup.pdfDone()");
         match (&result, self.batch) {
             (Ok(()), true) => println!("{}", path.display()),
             (Ok(()), false) => self.toast(&format!("Saved {}", path.display()), false),

@@ -32,7 +32,7 @@ built into doqup under **Help → Using doqup**.
   AutoHotkey 2, Hjson and log files. They never change how a language GitHub knows looks.
 - **MathJax** for `$inline$` and `$$display$$` TeX math, bundled so it works offline.
 - **Printing** through the system print dialog, with a print stylesheet.
-- **PDF export** to a file, from the window or the command line.
+- **PDF export** to a file, from the window or the command line, with clickable links.
 - **Dark mode** (View → Dark Mode), following the system's appearance until you choose.
 - **Find** (Edit → Find, Ctrl+F, or the magnifier in the toolbar) highlights every match
   in the document and steps through them with Enter and Shift+Enter (or F3 / Shift+F3),
@@ -204,7 +204,9 @@ from running scripts.
 
 PDF export uses each platform's own print engine, so the PDF matches the printout:
 GTK's print-to-file on Linux, WebView2's `PrintToPdf` on Windows, and an
-`NSPrintOperation` save job on macOS.
+`NSPrintOperation` save job on macOS. WebKitGTK prints no links, so on Linux
+each link is painted in a colour of its own for the export, and doqup then turns
+those marks into the PDF's links and takes them out (`src/pdf_links.rs`).
 
 ## Testing status
 
