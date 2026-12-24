@@ -146,8 +146,7 @@ def main(argv):
     git("tag", "-a", tag, "-m", f"doqup {tag}")
     print(f"Tagged it {tag}.")
     print("\nTo release it, push the commit and the tag:")
-    print("    git push")
-    print("    git push --tags")
+    print("    git push --follow-tags")
 
 
 if __name__ == "__main__":
